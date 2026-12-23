@@ -147,6 +147,8 @@ export class Landscape {
       s.uniforms.uT = this.waterT;
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uT;varying vec3 vW;').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        // Vannet tegnes ikke inne på det gravbare kartet, bortsett fra ved innsjøen i hjørnet. Ellers ville en grop dypere enn vannflaten se ut som den var full av vann.
+        if(abs(vW.x)<${HALF.toFixed(1)}&&abs(vW.z)<${HALF.toFixed(1)}&&distance(vW.xz,vec2(${(-HALF).toFixed(1)},${HALF.toFixed(1)}))>48.)discard;
         {vec2 wv=vec2(sin(vW.x*.9+uT*1.3)+sin(vW.z*1.7-uT)+sin((vW.x+vW.z)*3.1+uT*2.),cos(vW.z*1.1+uT*1.1)+cos(vW.x*2.3+uT*.7)+cos((vW.x-vW.z)*2.7-uT*1.6))*.03;
         normal=normalize(normal+(viewMatrix*vec4(wv.x,0.,wv.y,0.)).xyz);}`);
     };

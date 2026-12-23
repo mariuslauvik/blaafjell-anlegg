@@ -602,7 +602,9 @@ function restore(o) {
   if (!o.progress.v6) for (const u of progress.fleet) if (u.model === 'l60') u.model = 'l120';
   // Nivåene krever flere poeng enn før. Firmaet beholder nivået sitt og starter på begynnelsen av det.
   if (!o.progress.v6) progress.xp = Math.max(progress.xp, XP[progress.rank]);
-  syncFleet(); applyUpgrades();
+  // Maskinene fra lagringen erstatter startmaskinene. Satt spilleren i en som ble byttet ut, settes han i den første igjen i stedet for å stå til fots.
+  const seated = active !== person; syncFleet(); applyUpgrades();
+  if (seated && active === person) { person.root.visible = false; active = world.machines[0]; cam.dist = 19; cam.touched = 9; }
   terrain.load(o.terrain); nature.load(o.nature); land.update((i, h) => nature.cellChanged(i, h)); nature.drawCrystals();
   // Hver maskin finner tilstanden sin på nummeret. Eldre lagringer har bare typen, og de aller eldste bare rekkefølgen.
   const taken = new Set();
@@ -688,7 +690,7 @@ function render() {
 for (let k = 0; k < 60; k++) for (const m of world.machines) m.step(1 / 60, IDLE);
 applyUpgrades(); applySettings(); drawFleet(); drawKeys();
 const saved = await loadGame();
-if (saved) { restore(saved); drawKeys(); }
+if (saved) { restore(saved); drawFleet(); drawKeys(); }
 // Testhjelp, bare på egen maskin: ?penger=20000000 i adressen gir kronene én gang, og ?niva=30 løfter firmaet til det nivået.
 // Parametrene fjernes fra adressen med en gang, så en ny innlasting ikke gir mer. Det gir ikke firmapoeng og teller ikke som omsetning.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {
