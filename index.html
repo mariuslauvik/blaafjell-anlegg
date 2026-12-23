@@ -23,16 +23,34 @@
   <div id="topleft">
     <section id="mission" aria-live="polite"><h2></h2><p></p><div class="bar"><i></i></div><small></small></section>
     <section id="work"><div id="job" hidden><b></b><div class="bar"><i></i></div><small></small></div><button id="jobsBtn">Kontrakter <kbd>O</kbd></button></section>
+    <p id="keys" hidden></p>
   </div>
   <section id="purse"><strong id="money"></strong><div id="rank"><b></b><div class="bar"><i></i></div><small id="clock"></small></div><button id="shopBtn">Verksted <kbd>B</kbd></button></section>
   <canvas id="map" width="170" height="170" aria-label="Kart"></canvas>
   <p id="msg" role="status"></p>
   <section id="dash">
     <nav id="fleet" aria-label="Maskiner"></nav>
-    <div id="gauges"><strong id="speed"></strong><span id="gearTxt"></span><span id="fuelTxt"></span><div class="bar" id="fuel"><i></i></div></div>
-    <div id="strain"><strong id="loadKg"></strong><span id="weightTxt"></span></div>
-    <div id="load"><span></span><div class="bar"><i></i><b></b></div></div>
-    <p id="keys"></p>
+    <div id="cluster">
+      <div id="fill">
+        <b id="machineName"></b>
+        <strong id="loadKg"></strong>
+        <div id="load"><div class="bar"><i></i><b></b></div><span></span></div>
+        <small id="weightTxt"></small>
+      </div>
+      <div id="dial">
+        <svg viewBox="0 0 200 200" aria-hidden="true">
+          <g fill="none" stroke-linecap="round" transform="rotate(135 100 100)">
+            <circle cx="100" cy="100" r="88" pathLength="360" stroke-dasharray="270 360" stroke="rgba(255,246,234,.16)" stroke-width="10"/>
+            <circle id="speedArc" cx="100" cy="100" r="88" pathLength="360" stroke-dasharray="0 360" stroke="#f6b91c" stroke-width="10"/>
+            <circle cx="100" cy="100" r="72" pathLength="360" stroke-dasharray="270 360" stroke="rgba(255,246,234,.12)" stroke-width="5"/>
+            <circle id="fuelArc" cx="100" cy="100" r="72" pathLength="360" stroke-dasharray="0 360" stroke="#8fd46b" stroke-width="5"/>
+          </g>
+        </svg>
+        <strong id="speed"></strong><small>km/t</small>
+        <span id="gearTxt"></span>
+        <span id="fuelTxt"></span>
+      </div>
+    </div>
   </section>
 </div>
 <section id="shop" hidden aria-label="Verksted"><header><h2>Verksted</h2><button id="shopClose">Lukk</button></header><ul></ul></section>

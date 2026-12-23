@@ -57,5 +57,29 @@ kbd{font:600 14px/1 Barlow,sans-serif;padding:3px 6px;border-radius:4px;backgrou
 #shop header button{background:rgba(255,246,234,.14);color:var(--ink)}
 #shop ul{list-style:none}#shop li{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 0;border-top:1px solid rgba(255,246,234,.16)}
 #shop li b{display:block}#shop li button{flex:none}
-@media(max-width:720px),(max-height:560px){#map{display:none}#dash{width:100%}#keys{line-height:1.7}#mission p{font-size:14px}#money{font-size:28px}}
+/* Nytt HUD: instrumentklynge nede til høyre, kart nede til venstre, og tastehjelp som åpnes med H. */
+#map{left:0;right:auto;border-radius:10px;border:2px solid rgba(255,246,234,.25);box-shadow:0 6px 24px rgba(0,0,0,.45)}
+#dash{left:auto;right:0;width:auto;padding:0;background:none;display:grid;gap:8px;justify-items:end}
+#fleet{gap:4px;justify-content:flex-end}
+#fleet button{min-height:34px;padding:0 10px;font-size:14px;background:rgba(20,12,8,.72);backdrop-filter:blur(6px)}
+#cluster{display:flex;align-items:stretch;gap:0;background:linear-gradient(180deg,rgba(24,14,9,.82),rgba(14,8,5,.9));border-radius:14px 110px 110px 14px;box-shadow:0 8px 28px rgba(0,0,0,.5);backdrop-filter:blur(6px)}
+#fill{display:grid;align-content:center;gap:6px;padding:14px 12px 14px 20px;width:250px}
+#machineName{font:700 15px/1 var(--head);letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+#loadKg{font:700 30px/1 var(--head);font-variant-numeric:tabular-nums}
+#load{display:grid;grid-template-columns:1fr;gap:5px;font-size:13px;color:var(--dim)}#load .bar{height:8px}
+#weightTxt{font-size:13px}
+#dial{position:relative;width:200px;height:200px;flex:none;display:grid;place-items:center;align-content:center;text-align:center}
+#dial svg{position:absolute;inset:8px;width:calc(100% - 16px);height:calc(100% - 16px)}
+#dial>*{position:relative}
+#speed{font:700 62px/.9 var(--head);min-width:0;font-variant-numeric:tabular-nums}
+#dial small{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+#gearTxt{margin-top:6px;padding:2px 10px;border-radius:10px;background:var(--yellow);color:#2a1408;font:700 13px/1.4 var(--head);letter-spacing:.08em;text-transform:uppercase}
+#fuelTxt{position:absolute;left:0;right:0;bottom:16px;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+#fuelArc.low{stroke:#ff6a3d}
+#purse{padding:12px 16px;background:linear-gradient(180deg,rgba(24,14,9,.8),rgba(14,8,5,.88));border-radius:12px;backdrop-filter:blur(6px);gap:6px}
+#money{font-size:32px;text-shadow:none}#rank{text-shadow:none}
+#mission,#work{background:linear-gradient(180deg,rgba(24,14,9,.8),rgba(14,8,5,.88));backdrop-filter:blur(6px);border-radius:12px}
+#mission h2{font-size:21px}
+#keys{padding:12px 16px;background:rgba(14,8,5,.88);border-radius:12px;font-size:13px;line-height:2}
+@media(max-width:720px),(max-height:560px){#fill{width:170px}#dial{width:150px;height:150px}#speed{font-size:44px}#map{display:none}#dash{width:100%}#keys{line-height:1.7}#mission p{font-size:14px}#money{font-size:28px}}
 @media(prefers-reduced-motion:reduce){#msg{transition:none}}

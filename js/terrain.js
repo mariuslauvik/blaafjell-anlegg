@@ -114,7 +114,11 @@ export class Terrain {
     const p = Math.min(1, this.pack[i] + amount), d = p - this.pack[i];
     if (d <= 0) return;
     this.pack[i] = p;
-    if (this.loose[i] > .02) this.loose[i] *= 1 - .2 * d;
+    if (this.loose[i] > .02) {
+      // Løs masse presses sammen under vekten (opptil en fjerdedel), og noe skvises ut til sidene og blir liggende som en voll langs sporet.
+      const l = this.loose[i], out = l * .14 * d; this.loose[i] = l * (1 - .3 * d) - out;
+      for (const off of [1, -1, N, -N]) { const k = i + off; if (k >= 0 && k < COUNT && !this.locked(k)) this.add(k, out / 4, this.ore[i], this.gravel[i]); else this.loose[i] += out / 4; }
+    }
     else this.grass[i] = Math.max(0, this.grass[i] - d * .6);
     this.touch(i);
   }

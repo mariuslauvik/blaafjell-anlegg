@@ -100,6 +100,11 @@ function prof(p, m, pts, w, x = 0, bevel = .07) {
   if (soft) g = toCreasedNormals(g, .7);
   return put(p, g, m, x);
 }
+// Stående plate som er bredere oppe enn nede: halv bredde nede og oppe, høyde og tykkelse. Midtstilt.
+function slab(lo, hi, h, d) {
+  const g = new THREE.ExtrudeGeometry(new THREE.Shape([[-lo, -h / 2], [lo, -h / 2], [hi, h / 2], [-hi, h / 2]].map(p => new THREE.Vector2(...p))), { depth: d, bevelEnabled: false });
+  return g.translate(0, 0, -d / 2);
+}
 // Slår sammen enkle former til én, så hvert hjul bare tegnes én gang.
 function merge(geos) {
   const g = new THREE.BufferGeometry(), flat = geos.map(o => o.index ? o.toNonIndexed() : o);
@@ -178,7 +183,8 @@ class Machine {
   // Hvor mye av trekkraften som er i bruk akkurat nå, fra 0 til 1.
   get strain() { let used = 0, all = 0; for (const w of this.wheels) if (w.N) { used += Math.abs(w.jf) / H; all += w.fmax; } return all ? Math.min(1, used / all) : 0; }
   // Lasten maskinen bærer eller skyver, i kilo.
-  get payload() { return (this.bed ? this.bed.volume : this.pushed > 0 ? this.pushed : this.load.v) * 1700; }
+  // Malm er tyngre enn jord: 2 600 mot 1 700 kilo per kubikkmeter løs masse.
+  get payload() { const v = this.bed ? this.bed.volume : this.pushed > 0 ? this.pushed : this.load.v, ore = this.bed ? this.bed.oreVolume : this.pushed > 0 ? 0 : this.load.ore; return v * 1700 + ore * 900; }
   get pace() { return GEARS[this.gear][1] * (this.fuel > 0 ? 1 : .3); }   // tom tank: maskinen kryper på reserven
   // o: n (antall hjul), freq og zeta (fjæring), rest (fjærvei), fmax (N), vmax (m/s), muF/muL (grep langs og på tvers)
   addWheel(x, z, r, o) {
@@ -238,7 +244,7 @@ class Machine {
       const i = t.index(w.P.x, w.P.z), soft = Math.min(1, t.loose[i] * 3) * (1 - t.pack[i]), moving = Math.abs(w.vf) > .15;
       w.grip = t.grip(w.P.x, w.P.z); w.rr = .025 + .22 * soft * (w.float ?? 1);
       if (w.mark) this.w.marks?.stamp(w, w.slipping ? .85 : .4 + .3 * soft);
-      if (moving || w.slipping) t.press(i, dt * w.N / 3e4);
+      t.press(i, dt * w.N / 3e4 * (moving || w.slipping ? 1 : .6));   // vekten presser bakken også når maskinen står stille
       if (w.slipping && Math.abs(w.thr) > .3) { spin++; if (Math.random() < .25) this.w.nature.spray(w.P.x, w.P.y + .15, w.P.z, 1, null, .4, 3); }
       if (moving && t.grass[i] < .5 && t.pack[i] < .95 && Math.random() < Math.abs(w.vf) * dt * .5) this.w.dust(w.P.x, w.P.y + .3, w.P.z, 1 + Math.abs(w.vf) * .15);
     }
@@ -423,7 +429,7 @@ export class Truck extends Machine {
     box(m, DARK, 1.0, .34, 5.1, 0, 1.2, -1.45); put(m, new THREE.CylinderGeometry(.3, .3, .8, 18), STEEL, 0, 1.25, HINGE);
     for (const s of [-1, 1]) {
       box(m, DARK, .16, .3, 2.2, s * .62, .9, -2.05); put(m, new THREE.CylinderGeometry(.07, .07, 1.3, 10).rotateX(Math.PI / 2), ROD, s * .45, 1.3, HINGE - .1);
-      put(m, new THREE.CylinderGeometry(.09, .09, 1.5, 12).rotateX(.95), DARK, s * .78, 1.45, -.35); put(m, new THREE.CylinderGeometry(.055, .055, 1.2, 10).rotateX(.95), ROD, s * .78, 1.95, .35);
+      put(m, new THREE.CylinderGeometry(.09, .09, .9, 12).rotateX(1.25), DARK, s * .62, 1.3, .05);
       box(m, RED, .22, .16, .06, s * 1.1, 1.12, -4.02); box(m, DARK, .62, .5, .04, s * 1.15, .95, -3.62); box(m, YEL, .66, .08, 3.0, s * 1.15, 1.6, -2.05);
     }
     box(m, STRIPE, 1.9, .2, .08, 0, 1.12, -4.02);
@@ -437,7 +443,7 @@ export class Truck extends Machine {
     prof(f, YEL, [[-.2, 1.45], [-.2, 3.25], [.9, 3.25], [1.18, 2.5], [1.18, 1.45]], 1.5);
     prof(f, GLASS, [[.88, 3.2], [1.15, 2.5], [1.2, 2.52], [.93, 3.22]], 1.3, 0, .01);
     box(f, GLASS, 1.54, .6, .75, 0, 2.82, .42); box(f, GLASS, 1.2, .6, .04, 0, 2.82, -.21); box(f, DARK, 1.62, .07, 1.25, 0, 3.32, .38);
-    beacon(f, -.5, 3.36, 0); cyl(f, DARK, .09, 1.3, .55, 2.95, -.34);
+    beacon(f, -.5, 3.36, 0); cyl(f, DARK, .08, 1.0, .88, 2.75, .05);   // eksosrøret står ved siden av hytta, foran kassa
     for (const s of [-1, 1]) {
       box(f, LAMP, .26, .14, .06, s * .5, 3.13, .97); box(f, LAMP, .26, .16, .06, s * .9, 1.6, 3.47); box(f, AMBER, .12, .12, .06, s * 1.15, 1.6, 3.45);
       box(f, YEL, .66, .1, 2.0, s * 1.15, 1.68, 1.35); prof(f, YEL, [[2.3, 1.73], [2.3, 1.63], [2.75, 1.25], [2.85, 1.3]], .66, s * 1.15, .01);
@@ -451,7 +457,7 @@ export class Truck extends Machine {
     const b = this.bedG = new THREE.Group(); b.position.set(0, 1.57, -3.75); m.add(b);
     box(b, YEL, 2.72, .1, 4.72, 0, -.05, 2.3);
     for (const z of [.6, 1.7, 2.8, 3.9]) box(b, DARK, 2.5, .14, .12, 0, -.16, z);
-    box(b, YEL, 3.2, 1.95, .1, 0, .93, 4.66); box(b, YEL, 3.2, .09, 1.15, 0, 1.97, 5.18).rotation.x = -.1; box(b, DARK, 3.24, .12, .12, 0, 2.02, 5.74);
+    put(b, slab(1.31, 1.66, 1.95, .1), YEL, 0, .975, 4.66); box(b, YEL, 3.2, .09, 1.15, 0, 1.97, 5.18).rotation.x = -.1; box(b, DARK, 3.24, .12, .12, 0, 2.02, 5.74);
     const wl = this.walls = new THREE.Group(); b.add(wl);
     for (const s of [-1, 1]) {
       const lean = o => { o.rotation.z = -s * .3; return o; };
@@ -459,7 +465,7 @@ export class Truck extends Machine {
       for (const z of [.5, 1.6, 2.7, 3.8]) lean(box(wl, DARK, .06, 1.02, .12, s * 1.53, .5, z));
       decal(wl, 'BLÅFJELL', 1.7, .36, s, s * 1.535, .55, 2.9); lean(wl.children.at(-1));
     }
-    this.gate = new THREE.Group(); b.add(this.gate); this.flap = box(this.gate, YEL, 2.7, 1, .08, 0, -.5, 0);
+    this.gate = new THREE.Group(); b.add(this.gate); this.flap = put(this.gate, slab(1.31, 1.61, 1, .08), YEL, 0, -.5, 0);
     this.bed = new Bed(b, SOIL); this.setCap(10);
     this.place(x, z, yaw);
   }
@@ -482,7 +488,7 @@ export class Truck extends Machine {
       const v = Math.min(this.gravelQueue, dt * 4); this.gravelQueue -= v;
       this.point((Math.random() - .5) * 1.4, 6, -1.4 + (Math.random() - .5) * 2.6, C); this.w.pour({ v, ore: 0, gravel: v }, v, C, this.body.vel, .5, .04);
     }
-    this.body.setMass(this.baseMass + this.bed.volume * 1700);
+    this.body.setMass(this.baseMass + this.payload);
   }
   after(dt) {
     this.bedG.rotation.x = -this.tilt; this.gate.rotation.x = this.tilt * 1.05; this.bedG.updateMatrixWorld(true);
@@ -670,13 +676,13 @@ export class Loader extends Machine {
         const cut = t.heightAt(i) - e.y;
         if (cut > .01) t.take(i, Math.min(cut, t.loose[i] + dt * .5, room / .5625), this.load);
       });
-      this.work = this.load.v - before; this.w.stats.dug += this.work * .15;
+      this.work = this.load.v - before; this.w.stats.dug += this.work;   // alt hjullasteren tar opp, teller som gravd
       if (this.work > .002 && Math.random() < .5) { this.w.nature.spray(e.x, e.y + .6, e.z, 2, this.load, 1.2, 2); this.w.dust(e.x, e.y + .6, e.z, 1.6); }
     }
     const dump = inp.active && inp.dump && this.load.v > 0;
     this.open = lerp(this.open, dump ? 1 : 0, 1 - Math.exp(-dt * 7));
     if (dump && this.open > .5) { this.point(0, edgeY + .1, 4.5, C); this.w.pour(this.load, dt * this.cap * 1.1, C, this.body.vel, 1.1, .03); }
-    this.body.setMass(this.baseMass + this.load.v * 1700);
+    this.body.setMass(this.baseMass + this.payload);
   }
   after(dt) {
     this.frontG.rotation.y = this.steer;

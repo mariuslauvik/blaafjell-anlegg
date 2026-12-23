@@ -124,6 +124,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyB') toggleShop();
   if (e.code === 'KeyO') toggleJobs();
   if (e.code === 'KeyT') refuel();
+  if (e.code === 'KeyH') $('#keys').hidden = !$('#keys').hidden;
   if (e.code === 'KeyK') placeCharge();
   if (e.code === 'KeyX') { cam.cab = !cam.cab; cam.cyaw = cam.cpitch = 0; cam.touched = 9; world.say(cam.cab ? 'Førerhus. X bytter tilbake.' : 'Utvendig kamera.'); }
   if (e.code === 'KeyM') world.say(sound.toggle() ? 'Lyden er av.' : 'Lyden er på.');
@@ -279,7 +280,7 @@ const HELP = {
   roller: [['W A S D', 'kjør og pakk veien']],
   loader: [['W A S D', 'kjør inn i massen'], ['Q E', 'senk og løft skuffa'], ['Mellomrom', 'tøm']],
 };
-const COMMON = [['X', 'førerhus'], ['K', 'dynamitt'], ['T', 'fyll diesel'], ['O', 'kontrakter'], ['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd'], ['Esc', 'pause']];
+const COMMON = [['H', 'skjul hjelp'], ['X', 'førerhus'], ['K', 'dynamitt'], ['T', 'fyll diesel'], ['O', 'kontrakter'], ['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd'], ['Esc', 'pause']];
 function drawKeys() { $('#keys').innerHTML = [...HELP[active.key], ['V', `fart: ${GEARS[active.gear][0].toLowerCase()}`], ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; '); }
 const text = (s, v) => { const e = $(s); if (e.textContent !== v) e.textContent = v; };
 function drawHud() {
@@ -292,11 +293,14 @@ function drawHud() {
     text('#job small', `${j.kind === 'trees' ? Math.round(v) : m3(v)} av ${j.n} ${jobUnit(j)}. ${clock(j.left)} igjen. Betaler ${kr(j.pay)}`);
   }
   const fuel = active.fuel / active.tank;
-  text('#speed', `${Math.round(Math.abs(active.speed) * 3.6)} km/t`); text('#gearTxt', GEARS[active.gear][0]); text('#fuelTxt', `Diesel ${Math.round(active.fuel)} l`);
-  $('#fuel i').style.width = fuel * 100 + '%'; $('#fuel').classList.toggle('low', fuel < .15);
+  // Speedometer: ytre bue er farten mot maskinens toppfart, indre bue er dieselen som er igjen.
+  const kmh = Math.abs(active.speed) * 3.6, top = (active.vtop ?? 3.4) * 3.6 * 1.1;
+  text('#speed', String(Math.round(kmh))); text('#gearTxt', GEARS[active.gear][0]); text('#fuelTxt', `Diesel ${Math.round(active.fuel)} l`); text('#machineName', active.name + ({ excavator: ' · i skuffa', loader: ' · i skuffa', truck: ' · på planet', dozer: ' · foran skjæret' }[active.key] ?? ''));
+  $('#speedArc').style.strokeDasharray = `${270 * clamp(kmh / top, 0, 1)} 360`; $('#fuelArc').style.strokeDasharray = `${270 * clamp(fuel, 0, 1)} 360`; $('#fuelArc').classList.toggle('low', fuel < .15);
   // Lasten akkurat nå i kilo: i skuffa, på planet eller foran skjæret.
   const pay = active.payload, where = { excavator: 'I skuffa', loader: 'I skuffa', truck: 'På planet', dozer: 'Foran skjæret' }[active.key];
-  text('#loadKg', where ? `${where}: ${(Math.round(pay / 10) * 10).toLocaleString('nb-NO')} kg` : '');
+  text('#loadKg', where ? `${(Math.round(pay / 10) * 10).toLocaleString('nb-NO')} kg` : '');
+  if (!where) text('#loadKg', active.name === 'Vals' ? 'Pakker' : '');
   text('#weightTxt', `Totalvekt ${((active.baseMass + pay) / 1000).toLocaleString('nb-NO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} t`);
   const m = progress.mission(), bar = $('#mission .bar i');
   if (m) {
@@ -375,7 +379,7 @@ function drawMarks() {
     const d = Math.hypot(active.x - p.x, active.z - p.z);
     tmp.set(p.x, terrain.sample(p.x, p.z) + 6, p.z).project(camera);
     el.hidden = !show || tmp.z > 1 || Math.abs(tmp.x) > 1; if (el.hidden) continue;
-    const name = k === 'plot' ? `Hustomt ${Math.round(plotNow * 100)} % i nivå, betaler ${kr(PLOT_PAY)} ved 92 %` : `${PLACES[k].name} ${Math.round(d)} m`;
+    const name = k === 'plot' ? `Hustomt: ${Math.round(plotNow * 100)} % flat. Planer den til 92 % og få ${kr(PLOT_PAY)}` : `${PLACES[k].name} ${Math.round(d)} m`;
     if (el.textContent !== name) el.textContent = name;
     const half = el.offsetWidth / 2, x = clamp((tmp.x + 1) / 2 * innerWidth, half + 8, innerWidth - half - 8), top = x - half < 420 || x + half > innerWidth - 190 ? 240 : 50;
     el.style.transform = `translate(${x}px,${clamp((1 - tmp.y) / 2 * innerHeight, top, Math.max(top, innerHeight - 230))}px) translate(-50%,-100%)`;
@@ -484,7 +488,7 @@ const saved = await loadGame();
 if (saved) { restore(saved); drawKeys(); }
 const play = $('#play'), fresh = $('#fresh');
 play.disabled = false; play.textContent = saved ? 'Fortsett' : 'Start motoren';
-play.onclick = () => { document.body.classList.remove('intro'); playing = true; sound.start(); moveCamera(0, true); drawMap(); canvas.focus(); };
+play.onclick = () => { document.body.classList.remove('intro'); playing = true; world.say('Trykk H for å se tastene.'); sound.start(); moveCamera(0, true); drawMap(); canvas.focus(); };
 fresh.hidden = !saved;
 fresh.onclick = async () => {
   if (fresh.dataset.sure) { await clearGame(); location.reload(); } else { fresh.dataset.sure = 1; fresh.textContent = 'Slett alt og begynn på nytt?'; }
