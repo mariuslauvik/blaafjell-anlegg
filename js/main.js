@@ -12,6 +12,7 @@ import { Sound } from './sound.js';
 import { saveGame, loadGame, clearGame } from './storage.js';
 import { makePost, loadSkyLight, loadGround } from './looks.js';
 import { Marks } from './marks.js';
+import { Fx, CHARGE_PRICE } from './fx.js';
 
 const $ = s => document.querySelector(s);
 const kr = n => Math.round(n).toLocaleString('nb-NO') + ' kr';
@@ -42,7 +43,28 @@ const sky = makeSky(scene, sunDir), site = buildSite(scene, terrain), sound = ne
 scene.environmentIntensity = .8;
 // Kontaktskygger, ekte himmellys og fotoskannet bakke hentes utenfra. Uten nett tegnes spillet som før.
 const hemi = scene.children.find(o => o.isHemisphereLight), post = await makePost(renderer, scene, camera);
-loadSkyLight(scene, sunDir).then(ok => { if (ok) { scene.environmentIntensity = .85; hemi.intensity = .15; } });
+let envBase = .8, hemiBase = .35;
+loadSkyLight(scene, sunDir).then(ok => { if (ok) { envBase = .85; hemiBase = .15; } });
+/* Dag og natt: sola går over himmelen på tolv minutter, og om natta lyser månen og arbeidslyset på maskinen. */
+const DAY = 720, cWarm = new THREE.Color(0xff8a4a), cNoon = new THREE.Color(0xffe2b8), cMoon = new THREE.Color(0x9fb6ff), fogDay = new THREE.Color(0xaecbdc), fogNight = new THREE.Color(0x070b12);
+const lamp = new THREE.SpotLight(0xfff0d0, 0, 70, .7, .55, 1.2); scene.add(lamp, lamp.target);
+let clockT = .22, dayF = 1;   // 0 er soloppgang, 0,7 solnedgang
+const ramp = (a, b, x) => clamp((x - a) / (b - a), 0, 1);
+function daylight(dt) {
+  clockT = (clockT + dt / DAY) % 1;
+  const day = clockT < .7, th = Math.PI * (day ? clockT / .7 : (clockT - .7) / .3), el = Math.sin(th);
+  sunDir.set(-Math.cos(th) * .78, Math.max(.07, el * .8), .5).normalize();
+  dayF = day ? ramp(.02, .3, el) : 0;
+  sun.intensity = lerp(.3 + .4 * el, 3.4, dayF); sun.color.copy(day ? cWarm : cMoon); if (day) sun.color.lerp(cNoon, ramp(.1, .6, el));
+  hemi.intensity = lerp(.12, hemiBase, dayF); scene.environmentIntensity = envBase * lerp(.16, 1, dayF);
+  scene.fog.color.lerpColors(fogNight, fogDay, dayF); sky.material.uniforms.day.value = dayF; dust.light.value = lerp(.14, 1, dayF);
+  lamp.intensity = (1 - dayF) * 420;
+  if (lamp.intensity > 1 && active?.cabin) {
+    const c = active.cabin; c.obj.updateWorldMatrix(true, false);
+    c.obj.localToWorld(lamp.position.set(c.pos[0], c.pos[1] + .3, c.pos[2] + 1.2)); c.obj.localToWorld(lamp.target.position.set(c.pos[0], -.5, c.pos[2] + 15));
+  }
+}
+const clockText = () => { const h = clockT < .7 ? 6 + 15 * clockT / .7 : (21 + 9 * (clockT - .7) / .3) % 24; return `kl. ${String(Math.floor(h)).padStart(2, '0')}.${String(Math.floor(h % 1 * 6) * 10).padStart(2, '0')}`; };
 loadGround(land.material, land.material.photo, renderer.capabilities.getMaxAnisotropy());
 const progress = new Progress();
 const TIMBER = 90, said = { text: '', left: 0 };
@@ -60,7 +82,7 @@ const world = {
     } else { const i = terrain.index(x, z); if (!terrain.locked(i)) terrain.add(i, v / (CELL * CELL), ore / v, gravel / v); }
   },
 };
-const debris = new Debris(world, tex.soil), dust = new Dust(scene), trails = world.marks = new Marks(scene, terrain);
+const debris = new Debris(world, tex.soil), dust = new Dust(scene), trails = world.marks = new Marks(scene, terrain), fx = world.fx = new Fx(world, scene, dust, debris);
 nature.onFell = () => { progress.earn(TIMBER); };
 nature.onLand = t => { feel.hit(.5 * Math.min(1, 40 / (10 + Math.hypot(t.x - active.x, t.z - active.z)))); for (let k = 0; k < 6; k++) dust.puff(t.x + Math.sin(t.dir) * k * 1.5 * t.size, t.y + .5, t.z + Math.cos(t.dir) * k * 1.5 * t.size, 2); };
 
@@ -101,6 +123,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyB') toggleShop();
   if (e.code === 'KeyO') toggleJobs();
   if (e.code === 'KeyT') refuel();
+  if (e.code === 'KeyK') placeCharge();
   if (e.code === 'KeyX') { cam.cab = !cam.cab; cam.cyaw = cam.cpitch = 0; cam.touched = 9; world.say(cam.cab ? 'Førerhus. X bytter tilbake.' : 'Utvendig kamera.'); }
   if (e.code === 'KeyM') world.say(sound.toggle() ? 'Lyden er av.' : 'Lyden er på.');
   if (e.code === 'KeyG' && active === world.dozer) { world.dozer.toggleGrade(); world.say(world.dozer.grade ? 'Autonivå på. Q og E endrer stigningen.' : 'Autonivå av.'); }
@@ -162,6 +185,13 @@ function readInput() {
   } else if (cam.cab) { cam.cyaw = clamp(cam.cyaw - g.rx * .04, -2.4, 2.4); cam.cpitch = clamp(cam.cpitch - g.ry * .025, -.7, .5); }
   else if (g.rx || g.ry) { cam.yaw -= g.rx * .04; cam.pitch = clamp(cam.pitch + g.ry * .025, .08, 1.35); cam.touched = 0; }
   return k;
+}
+// Dynamitt legges der gravearmen peker, eller rett foran maskinen.
+function placeCharge() {
+  if (progress.money < CHARGE_PRICE) return world.say(`Dynamitt koster ${kr(CHARGE_PRICE)}.`);
+  const e = world.excavator, [x, z] = active === e && e.tip ? [e.tip.x, e.tip.z] : active.at(0, 5.5);
+  if (terrain.locked(terrain.index(x, z))) return world.say('Her kan du ikke sprenge.');
+  progress.money -= CHARGE_PRICE; fx.place(x, z); dirtySave = true; world.say('Dynamitt lagt. Smeller om fem sekunder. Kom deg unna!');
 }
 // Diesel: halv pris ved mottaket, ellers kommer tankbilen dit maskinen står.
 function refuel() {
@@ -247,13 +277,12 @@ const HELP = {
   dozer: [['W A S D', 'kjør'], ['Q E', 'skjær ned og opp'], ['Z C', 'vinkle skjæret'], ['G', 'autonivå']],
   roller: [['W A S D', 'kjør og pakk veien']],
 };
-const COMMON = [['X', 'førerhus'], ['T', 'fyll diesel'], ['O', 'kontrakter'], ['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd'], ['Esc', 'pause']];
+const COMMON = [['X', 'førerhus'], ['K', 'dynamitt'], ['T', 'fyll diesel'], ['O', 'kontrakter'], ['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd'], ['Esc', 'pause']];
 function drawKeys() { $('#keys').innerHTML = [...HELP[active.key], ['V', `fart: ${GEARS[active.gear][0].toLowerCase()}`], ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; '); }
 const text = (s, v) => { const e = $(s); if (e.textContent !== v) e.textContent = v; };
-let hudStrain = 0;
 function drawHud() {
   text('#money', kr(progress.money));
-  text('#rank b', RANKS[progress.rank].name); $('#rank i').style.width = progress.toNext * 100 + '%';
+  text('#clock', clockText()); text('#rank b', RANKS[progress.rank].name); $('#rank i').style.width = progress.toNext * 100 + '%';
   const j = progress.job; $('#job').hidden = !j;
   if (j) {
     const v = Math.min(j.n, jobDone(j, world));
@@ -263,11 +292,10 @@ function drawHud() {
   const fuel = active.fuel / active.tank;
   text('#speed', `${Math.round(Math.abs(active.speed) * 3.6)} km/t`); text('#gearTxt', GEARS[active.gear][0]); text('#fuelTxt', `Diesel ${Math.round(active.fuel)} l`);
   $('#fuel i').style.width = fuel * 100 + '%'; $('#fuel').classList.toggle('low', fuel < .15);
-  // Vekt og belastning, glattet så tallene er lesbare.
-  const tons = n => (n / 1000).toLocaleString('nb-NO', { minimumFractionDigits: 1, maximumFractionDigits: 1 }), pay = active.payload;
-  hudStrain += (active.strain - hudStrain) * .12;
-  text('#weightTxt', `Vekt ${tons(active.baseMass + pay)} t, last ${tons(pay)} t`); text('#strainTxt', `Belastning ${Math.round(hudStrain * 100)} %`);
-  $('#strainBar i').style.width = hudStrain * 100 + '%'; $('#strainBar').classList.toggle('high', hudStrain > .9);
+  // Lasten akkurat nå i kilo: i skuffa, på planet eller foran skjæret.
+  const pay = active.payload, where = { excavator: 'I skuffa', truck: 'På planet', dozer: 'Foran skjæret' }[active.key];
+  text('#loadKg', where ? `${where}: ${(Math.round(pay / 10) * 10).toLocaleString('nb-NO')} kg` : '');
+  text('#weightTxt', `Totalvekt ${((active.baseMass + pay) / 1000).toLocaleString('nb-NO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} t`);
   const m = progress.mission(), bar = $('#mission .bar i');
   if (m) {
     const v = Math.min(m.goal, m.get(world));
@@ -370,11 +398,12 @@ function drawMap() {
 /* ---------- Lagring ---------- */
 function snapshot() {
   return { version: 2, terrain: terrain.save(), nature: nature.save(), stats: { ...world.stats }, machines: world.machines.map(m => m.save()),
-    progress: { money: progress.money, step: progress.step, plotDone: progress.plotDone, level: { ...progress.level }, xp: progress.xp, rank: progress.rank, streak: progress.streak, job: progress.job && { ...progress.job }, offers: progress.offers.map(o => ({ ...o })) } };
+    progress: { money: progress.money, step: progress.step, plotDone: progress.plotDone, level: { ...progress.level }, xp: progress.xp, clock: clockT, rank: progress.rank, streak: progress.streak, job: progress.job && { ...progress.job }, offers: progress.offers.map(o => ({ ...o })) } };
 }
 const store = () => { if (dirtySave) { dirtySave = false; return saveGame(snapshot()); } };
 function restore(o) {
   const levels = progress.level; Object.assign(progress, o.progress); progress.level = { ...levels, ...o.progress.level }; Object.assign(world.stats, o.stats);
+  if (o.progress.clock != null) clockT = o.progress.clock;
   if (o.progress.xp == null) progress.earn(0, (o.stats.earned || 0) / 100);   // eldre lagring: firmanivået regnes ut fra det som er tjent
   applyUpgrades();
   terrain.load(o.terrain); nature.load(o.nature); land.update((i, h) => nature.cellChanged(i, h)); nature.drawCrystals();
@@ -388,6 +417,10 @@ let plotNow = plotShare(terrain, site.level), slow = 0, saveIn = 15, time = 0;
 function step(dt) {
   const inp = readInput();
   for (const m of world.machines) m.step(dt, m === active ? inp : IDLE);
+  fx.update(dt, () => sound.tick(), (c, vol) => {
+    const d = Math.hypot(c.x - active.x, c.z - active.z);
+    sound.boom(clamp(1.25 - d / 70, .25, 1)); feel.trauma = Math.max(feel.trauma, clamp(1.5 - d / 22, 0, 1)); world.stats.dug += vol; dirtySave = true;
+  });
   debris.update(dt); dust.update(dt);
   terrain.relax(); nature.update(dt); land.update((i, h) => nature.cellChanged(i, h));
   saleIdle += dt;
@@ -429,6 +462,7 @@ function frame(now) {
   if (last) adapt(now - last);
   const dt = Math.min(.05, (now - last) / 1000 || .016); last = now; time += dt;
   if (paused) { if (readPad()?.hit(9)) togglePause(false); render(); return; }
+  daylight(playing ? dt : 0);
   if (playing) { step(dt); moveCamera(dt); camHome.copy(camera.position); feel.shake(); drawHud(); drawMarks(); render(); camera.position.copy(camHome); return; } else introCamera(time);
   render();
 }
@@ -454,5 +488,5 @@ fresh.onclick = async () => {
   if (fresh.dataset.sure) { await clearGame(); location.reload(); } else { fresh.dataset.sure = 1; fresh.textContent = 'Slett alt og begynn på nytt?'; }
 };
 $('#touch').hidden = matchMedia('(any-pointer: fine)').matches;
-window.blaafjell = { world, progress, terrain, cam, camera, step, render, keys, mouse, select, moveCamera, scene, debris, nature, detail: () => detail, drawHud, drawMarks, renderer, post, sound, feel };   // for feilsøking i konsollen
+window.blaafjell = { world, progress, terrain, cam, camera, step, render, keys, mouse, select, moveCamera, scene, debris, nature, detail: () => detail, drawHud, drawMarks, renderer, post, sound, feel, setClock: v => { clockT = v; } };   // for feilsøking i konsollen
 requestAnimationFrame(frame);

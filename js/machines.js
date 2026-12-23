@@ -373,7 +373,8 @@ export class Excavator extends Machine {
         if (cut > 0) t.take(i, Math.min(cut, dt * (2 + this.cap * .5) * this.hyd, room / .5625), this.load);
       });
       this.work = this.load.v - before; this.w.stats.dug += this.work;
-      if (this.work > .001 && Math.random() < .6) this.w.nature.spray(this.tip.x, this.tip.y + .5, this.tip.z, 2, this.load, 1.1, 2.5);
+      if (this.work > .001 && Math.random() < .6) this.w.nature.spray(this.tip.x, this.tip.y + .5, this.tip.z, 3, this.load, 1.1, 3);
+      if (this.work > .001) { const i = t.index(this.tip.x, this.tip.z); this.w.fx?.dig(this.tip, this.tipVel, t.loose[i] < .03 && t.soil[i] <= t.rock[i], this.load.v ? this.load.ore / this.load.v : 0); }
     }
     if (inp.active) {
       for (const tr of this.nearTrees) if (!tr.state && Math.hypot(tr.x - this.tip.x, tr.z - this.tip.z) < 1 && this.tip.y < tr.y + 5) this.w.nature.fell(tr, Math.atan2(dx, dz));
@@ -460,8 +461,8 @@ export class Truck extends Machine {
   control(dt, inp) {
     this.steer = lerp(this.steer, inp.steer * .6 / (1 + Math.abs(this.speed) * .12), 1 - Math.exp(-dt * 5));
     // Sperret drivverk: kraften går til de hjulene som har last, ikke til dem som henger i lufta.
-    // Lavgir: trekkraften følger vekten, så full dumper drar omtrent like godt som tom.
-    const pull = this.fmaxAll * (this.body.mass / this.baseMass) ** .8;
+    // Lavgir: trekkraften øker med lasten, men ikke like mye som vekten. Full dumper drar tyngre, og sterkere motor i verkstedet merkes.
+    const pull = this.fmaxAll * (this.body.mass / this.baseMass) ** .45;
     let sum = 0; for (const w of this.wheels) sum += w.N;
     for (const w of this.wheels) { w.thr = inp.thr; w.fmax = sum > 1 ? pull * w.N / sum : pull / 6; w.vmax = this.vtop * (inp.thr < 0 ? .4 : 1) * this.pace; if (w.steers) w.steer = this.steer; }
     this.tilt = clamp(this.tilt + (inp.active && inp.dump ? .55 : -.8) * dt, 0, 1.02);
@@ -477,6 +478,7 @@ export class Truck extends Machine {
     bed.relax(dt, this.tilt > .1, (mix, local, vx, vz) => {
       Vp.set(vx, 0, vz).applyQuaternion(this.bedG.getWorldQuaternion(new THREE.Quaternion())).add(this.body.vel);
       this.w.pour(mix, mix.v, D.copy(local).applyMatrix4(this.bedG.matrixWorld), Vp, .25, .04);
+      if (Math.random() < .35) this.w.dust(D.x, D.y, D.z, 2);
     });
     bed.draw();
     this.frontG.rotation.y = this.steer;   // forvogna svinger om leddet og tar framhjulene med seg
@@ -548,7 +550,7 @@ export class Dozer extends Machine {
     });
     if (!mix.v) return;
     this.pushed = mix.v; this.bladeF = Math.min(1.2e5, mix.v * 2.4e4 + deep * 2e5); this.w.stats.dug += mix.v * .15;
-    if (Math.random() < .5) { const p = this.at((Math.random() - .5) * this.bladeW, 3.6); this.w.nature.spray(p[0], e.y + .7, p[1], 1, mix, .5, 1.5); }
+    if (Math.random() < .5) { const p = this.at((Math.random() - .5) * this.bladeW, 3.6); this.w.nature.spray(p[0], e.y + .7, p[1], 2, mix, .5, 1.5); this.w.dust(p[0], e.y + .6, p[1], 1.7); }
     const n = Math.max(3, Math.round(this.bladeW / 1.1)), part = mix.v / n;
     for (let k = 0; k < n; k++) { const lx = (k / (n - 1) - .5) * (this.bladeW - 1.2) * reach, p = this.at(lx + skew * 1.2, 4.15 - lx * skew); t.drop(p[0], p[1], .85, mix, part * 1.001); }
     if (mix.v > 0) { const p = this.at(skew * 1.2, 4.15); t.drop(p[0], p[1], 1, mix, mix.v); }

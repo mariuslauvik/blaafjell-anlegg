@@ -68,6 +68,27 @@ export class Sound {
     ng.gain.setValueAtTime(.35 * k, t); ng.gain.exponentialRampToValueAtTime(.0001, t + .16);
     n.connect(f).connect(ng).connect(this.out); n.start(t, Math.random()); n.stop(t + .2);
   }
+  // Kort pip fra lunta.
+  tick() {
+    if (!this.ctx || this.muted) return;
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    o.type = 'square'; o.frequency.value = 1900; g.gain.setValueAtTime(.05, t); g.gain.exponentialRampToValueAtTime(.0001, t + .07);
+    o.connect(g).connect(this.out); o.start(t); o.stop(t + .08);
+  }
+  // Sprengning: dypt drønn som ruller ut, med et skarpt smell først. k er styrken fra 0 til 1.
+  boom(k) {
+    if (!this.ctx || this.muted) return;
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    o.frequency.setValueAtTime(70, t); o.frequency.exponentialRampToValueAtTime(24, t + 1.1);
+    g.gain.setValueAtTime(1.1 * k, t); g.gain.exponentialRampToValueAtTime(.0001, t + 1.6);
+    o.connect(g).connect(this.out); o.start(t); o.stop(t + 1.7);
+    for (const [f, len, vol] of [[2600, .22, .9], [320, 1.9, .7]]) {
+      const n = c.createBufferSource(), fl = c.createBiquadFilter(), ng = c.createGain();
+      n.buffer = this.noiseBuf; fl.type = 'lowpass'; fl.frequency.setValueAtTime(f, t); fl.frequency.exponentialRampToValueAtTime(90, t + len);
+      ng.gain.setValueAtTime(vol * k, t); ng.gain.exponentialRampToValueAtTime(.0001, t + len);
+      n.connect(fl).connect(ng).connect(this.out); n.start(t, Math.random()); n.stop(t + len + .05);
+    }
+  }
   chime() {
     if (!this.ctx || this.muted) return;
     [523, 659, 784].forEach((f, i) => {

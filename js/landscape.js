@@ -157,9 +157,9 @@ export class Landscape {
 
 export function makeSky(scene, sunDir) {
   const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { sun: { value: sunDir }, time: { value: 0 } },
+    side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { sun: { value: sunDir }, time: { value: 0 }, day: { value: 1 } },
     vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader: `varying vec3 d;uniform vec3 sun;uniform float time;${NOISE}
+    fragmentShader: `varying vec3 d;uniform vec3 sun;uniform float time,day;${NOISE}
       void main(){vec3 v=normalize(d);float y=max(v.y,0.);
       vec3 c=mix(vec3(.66,.79,.88),vec3(.13,.36,.72),pow(smoothstep(0.,.62,y),.7));
       float s=max(dot(v,sun),0.);c+=vec3(1.,.82,.55)*(pow(s,420.)*2.+pow(s,9.)*.16);
@@ -167,6 +167,9 @@ export function makeSky(scene, sunDir) {
       float n=vn(q)*.5+vn(q*2.3)*.28+vn(q*5.1)*.14+vn(q*11.)*.08;
       c=mix(c,vec3(1.,.985,.96),smoothstep(.54,.74,n)*smoothstep(.02,.2,y)*.85);
       c=mix(vec3(.30,.27,.20),c,smoothstep(-.12,0.,v.y));
+      // Natt: mørk himmel med stjerner, og sola blir til en blek måne.
+      float star=step(.9975,h21(floor(v.xz/(abs(v.y)+.25)*190.)))*smoothstep(.04,.3,v.y);
+      c=mix(vec3(.008,.014,.032)+star*.7+vec3(.7,.78,1.)*pow(s,260.)*1.4,c,day);
       gl_FragColor=vec4(c,1.);
       #include <colorspace_fragment>
       }` });

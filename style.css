@@ -26,8 +26,7 @@ kbd{font:600 14px/1 Barlow,sans-serif;padding:3px 6px;border-radius:4px;backgrou
 #rank{width:190px;display:grid;gap:4px;justify-items:end;font-size:15px;text-shadow:0 1px 6px rgba(30,14,6,.9)}#rank .bar{width:100%;height:7px}
 #gauges{display:grid;grid-template-columns:auto auto auto minmax(60px,1fr);gap:14px;align-items:center;font-size:15px}
 #speed{font:700 26px/1 var(--head);min-width:92px;font-variant-numeric:tabular-nums}#gearTxt{padding:3px 8px;border-radius:4px;background:rgba(255,246,234,.18)}
-#strain{display:grid;grid-template-columns:auto auto minmax(60px,1fr);gap:14px;align-items:center;font-size:15px;font-variant-numeric:tabular-nums}
-#strainBar i{background:#e9a20a}#strainBar.high i{background:#ff6a3d}
+#strain{display:flex;gap:18px;align-items:baseline;font-size:15px;font-variant-numeric:tabular-nums}#loadKg{font:700 22px/1 var(--head)}
 #fuel i{background:#8fd46b}#fuel.low i{background:#ff6a3d}
 #jobs{position:fixed;left:50%;top:96px;transform:translateX(-50%);width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 120px);overflow:auto;padding:16px;border-radius:8px;background:var(--soil)}
 #jobs header{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}#jobs header button{background:rgba(255,246,234,.14);color:var(--ink)}

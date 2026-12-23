@@ -75,7 +75,15 @@ Kjente svakheter:
 - **Førerhus (X)** og **håndkontroll** (Gamepad API). Håndkontrollen er ikke prøvd med en ekte kontroll.
 - **Sidegrep:** belter og dekk holder nå mot sideskliing også under full kraft.
 
-Ikke gjort ennå: dag, natt og vær, flere maskiner, større kart, lokale kopier av teksturer og biblioteker, og ekte maskinmodeller.
+## Sjette runde
+
+- **Dumperen** er en leddumper: ledd midt på, drift på alle hjul, og trekkraft som øker med lasten (eksponent 0,45 i `Truck.control`).
+- **Partikler** (`Dust` i `js/debris.js`): støv, røyk, ild og gnister med egen farge og levetid. `js/fx.js` bruker dem til graving og dynamitt.
+- **Dynamitt (K):** 1 500 kr, fem sekunders lunte, krater på 4,6 m i radius og 1,9 m dypt. Knuser fjell, feller trær og kaster maskiner.
+- **Dag og natt:** tolv minutter per døgn, måne og arbeidslys om natta. Klokka står under firmanivået.
+- **HUD:** last i kilo (i skuffa, på planet, foran skjæret) og totalvekt.
+
+Ikke gjort ennå: vær, flere maskiner, større kart, lokale kopier av teksturer og biblioteker, og ekte maskinmodeller.
 
 ## Avtalt videre
 
