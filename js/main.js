@@ -632,7 +632,7 @@ let fleetSig = '';
 const others = new Others(world, scene);
 const net = new Net({
   me: () => ({ u: active === person ? null : active.uid, p: [active.x, active.y, active.z].map(v => Math.round(v * 100) / 100), yaw: active.yaw, sp: active === person ? person.speed : 0 }),
-  terrain, nature, grains: debris, machines: () => world.machines, say: t => world.say(t),
+  terrain, nature, grains: debris, machines: () => world.machines, say: t => world.say(t), status: (t, retry) => netStatus(t, retry),
   // Det gjesten trenger av firmaet: konto, nivå, oppgraderinger og maskinpark.
   meta: () => ({ money: Math.round(progress.money), rank: progress.rank, xp: Math.round(progress.xp), level: { ...progress.level }, fleet: progress.fleet.map(u => ({ ...u })), built: progress.sites.map(s => s.stage) }),
   applyInit(m) {
@@ -685,15 +685,21 @@ function keepAlive() {
   w.onmessage = () => { const now = performance.now(); if (document.hidden && playing && net.host) { const dt = Math.min(.05, (now - (t0 || now - 33)) / 1000); daylight(dt); step(dt); last = 0; } t0 = now; };
 }
 function mpInfo(t) { $('#mpInfo').textContent = t; }
+// Linja øverst på skjermen sier om dere er koblet sammen. Den synes også på startbildet.
+function netStatus(t, retry = false) { $('#net').hidden = !t; $('#net span').textContent = t; $('#net button').hidden = !retry; }
 async function mpHost(code = Array.from({ length: 5 }, () => 'abcdefghjkmnpqrstuvwxyz23456789'[Math.random() * 31 | 0]).join('')) {
   if (net.mode) return; mpInfo('Kobler til …');
-  try { await net.hostGame(code); keepAlive(); mpInfo(`Du er vert. Koden er ${code.toUpperCase()}. Lenke til den som skal bli med: ${['localhost', '127.0.0.1'].includes(location.hostname) ? 'https://mariuslauvik.github.io/blaafjell-anlegg/' : location.origin + location.pathname}?bli=${code}`); $('#mpHost').disabled = $('#mpJoin').disabled = true; }
+  try { await net.hostGame(code); keepAlive(); netStatus(net.count()); mpInfo(`Du er vert. Koden er ${code.toUpperCase()}. Lenke til den som skal bli med: ${['localhost', '127.0.0.1'].includes(location.hostname) ? 'https://mariuslauvik.github.io/blaafjell-anlegg/' : location.origin + location.pathname}?bli=${code}`); $('#mpHost').disabled = $('#mpJoin').disabled = true; }
   catch (e) { mpInfo('Fikk ikke startet: ' + (e.message ?? e.type ?? e)); }
 }
 async function mpJoin(code) {
-  code = (code ?? '').trim().toLowerCase(); if (net.mode || !code) return; mpInfo('Kobler til …');
-  try { await net.join(code); mpInfo('Du er med i spillet til verten. Ingenting lagres hos deg.'); $('#mpHost').disabled = $('#mpJoin').disabled = true; if (paused) togglePause(false); }
-  catch (e) { mpInfo('Fikk ikke koblet til: ' + (e.message ?? e.type ?? e)); }
+  code = (code ?? '').trim().toLowerCase(); if (net.mode || !code) return; mpInfo('Kobler til …'); netStatus('Kobler til verten …');
+  const start = $('#play'), intro = document.body.classList.contains('intro'); if (intro) { start.disabled = true; start.textContent = 'Kobler til …'; }
+  try { await net.join(code); netStatus('Koblet til verten'); history.replaceState(null, '', location.pathname + '?bli=' + code); $('#net button').onclick = () => location.reload(); mpInfo('Du er med i spillet til verten. Ingenting lagres hos deg.'); $('#mpHost').disabled = $('#mpJoin').disabled = true; if (paused) togglePause(false); }
+  catch (e) {
+    const why = e.message ?? e.type ?? e; mpInfo('Fikk ikke koblet til: ' + why); netStatus('Ikke koblet til. ' + why, true); $('#net button').onclick = () => mpJoin(code);
+    if (intro) { start.disabled = false; start.textContent = 'Spill alene'; }
+  }
 }
 $('#mpHost').onclick = () => mpHost(); $('#mpJoin').onclick = () => mpJoin($('#mpCode').value);
 
