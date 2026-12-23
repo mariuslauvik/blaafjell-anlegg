@@ -303,7 +303,7 @@ class Machine {
     return f > strength;
   }
   after() {}
-  save() { return { p: this.body.pos.toArray(), q: this.body.quat.toArray(), key: this.key, load: { ...this.load }, gear: this.gear, fuel: this.fuel, cond: this.cond }; }
+  save() { return { p: this.body.pos.toArray(), q: this.body.quat.toArray(), key: this.key, uid: this.uid, load: { ...this.load }, gear: this.gear, fuel: this.fuel, cond: this.cond }; }
   restore(o) {
     const b = this.body; b.pos.fromArray(o.p); b.quat.fromArray(o.q).normalize(); b.inv.copy(b.quat).invert(); b.vel.set(0, 0, 0); b.ang.set(0, 0, 0);
     Object.assign(this.load, o.load); this.gear = o.gear ?? 2; this.fuel = o.fuel ?? this.tank; this.cond = o.cond ?? 1; this.px = b.pos.x; this.pz = b.pos.z; this.pose();
@@ -361,12 +361,12 @@ export class Excavator extends Machine {
   }
   control(dt, inp) {
     this.driveTracks(inp);
-    const t = this.w.t, truck = this.w.truck;
+    const t = this.w.t;
     if (!this.tip) { this.tip = new THREE.Vector3(); this.point(0, 2, 6.5, this.tip); }
     const px = this.tip.x, py = this.tip.y, pz = this.tip.z;
     // Målpunktet holdes innenfor armens rekkevidde.
     let [gx, gz] = inp.active && inp.aim ? [inp.aim.x, inp.aim.z] : this.at(...(this.rest ?? [0, 6.5]));
-    const dx = gx - this.x, dz = gz - this.z, d = Math.hypot(dx, dz) || 1, full = this.load.v >= this.cap * .985, over = truck.holds(gx, gz);
+    const dx = gx - this.x, dz = gz - this.z, d = Math.hypot(dx, dz) || 1, full = this.load.v >= this.cap * .985, truck = this.w.trucks.find(q => q.holds(gx, gz)), over = !!truck;   // dumperen skuffa henger over, om noen
     this.digging = !!(inp.active && inp.dig && !full && !over);
     // Ett grav er en bue: ned i bakken, inn mot maskinen og opp igjen.
     this.phase = this.digging ? (this.phase + dt / 1.7 * this.hyd) % 1 : 0;

@@ -108,6 +108,20 @@ Inntektsmodellen i simulatoren er antagelser (`ANTAGELSER` i testen) og må kali
 
 Eldre lagringer lastes fortsatt, men passer dårlig til den nye økonomien. Nytt spill anbefales.
 
+### Fase 2, første økt: forhandleren og maskinparken
+
+- **Maskinparken** ligger i `progress.fleet`: hver maskin har nummer (`uid`), modell og eieform (`own`, `lease`, `rent`). Verden bygges fra den med `syncFleet` i `js/main.js`.
+- **Forhandleren (P):** kjøp, leasing og leie av modellene i `MODELS`, og salg for 60 % av prisen ganger tilstanden. Firmaet kan ha flere like maskiner.
+- **Plasser:** fem maskiner, og seks til med maskinhall. Firmaet må alltid ha minst én gravemaskin, én dumper og én bulldoser.
+- **Bank** (fane i kontoret): lån på opptil 40 % av verdien på maskinene firmaet eier. Under minus 80 000 kr tar banken den nyeste maskinen.
+- `world.truck`, `world.excavator` og `world.dozer` er nå oppslag som gir maskinen spilleren sitter i, eller den nærmeste av slaget. `world.trucks` gir alle dumperne.
+- Valsen, hjullasteren, veihøvelen, boreriggen og dumperstørrelsene er flyttet fra verkstedet til forhandleren.
+
+Satsene i dokumentet er lest som per time spilling og delt på fem, fordi et døgn i spillet varer tolv minutter: lån 0,1 %, leasing 0,24 % og leie 0,6 % per døgn.
+Leses de per døgn, blir leasing dyrere enn leie, og det kan ikke være meningen.
+
+Gjenstår i fase 2: størrelser på gravemaskin, bulldoser og hjullaster, og mindre startmaskiner. Modellene deres har faste mål og må bygges om slik dumperen er.
+
 - `js/grains.js`: løs masse som klumper i fysikkmotoren Rapier. Lasten på dumperen legger seg fast når den ligger rolig, og løsner ved støt, velt og tipping.
 - `js/progress.js`: historie i kapitler, kontrakter i tre størrelser, milepæler, malmpris, daglige utgifter og byggeprosjekter.
 - `js/builds.js`: tomtene og byggene. `js/person.js`: arbeideren til fots (Enter går ut og inn).

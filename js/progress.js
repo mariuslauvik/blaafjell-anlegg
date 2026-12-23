@@ -8,8 +8,23 @@ import { LEDGE, VEIN, PLOT } from './world.js';
 export const PRICE = { ore: 400, gravel: 90, dirt: 20, tree: 150, gravelBuy: 120 };   // kroner per m³, og per tre
 // oreKr er hva malmen er verdt akkurat nå, etter foredling, marked og avtaler.
 export const saleValue = (m, oreKr = PRICE.ore) => m.ore * oreKr + m.gravel * PRICE.gravel + (m.v - m.ore - m.gravel) * PRICE.dirt;
-// Hva maskinene er verdt. Service koster en femtedel av verdien for en helt nedslitt maskin.
-export const VALUE = { excavator: 170000, truck: [140000, 310000, 760000], dozer: 150000, roller: 150000, loader: 260000, grader: 290000, drill: 380000 };
+/* Maskinpark og forhandler (fase 2 i GAME-DESIGN.md). Maskiner kjøpes, selges, leases og leies, og firmaet kan eie flere av samme slag.
+   need er firmanivået modellen krever. rent betyr at den kan leies per døgn, som er tenkt for maskiner du trenger til én jobb. */
+export const MODELS = [
+  { id: 'ex21', kind: 'excavator', name: 'Gravemaskin 21 t', price: 170000, need: 1, desc: 'Graver og laster med skuffe på 1,8 m³.' },
+  { id: 'a25', kind: 'truck', size: 0, name: 'Dumper A25', price: 140000, need: 1, desc: 'Leddumper som tar 10 m³.' },
+  { id: 'd6', kind: 'dozer', name: 'Bulldoser D6', price: 150000, need: 1, desc: 'Skyver masse og planerer med skjær på 4 m.' },
+  { id: 'roller', kind: 'roller', name: 'Vals', price: 150000, need: 4, rent: true, desc: 'Pakker løs masse til hard vei.' },
+  { id: 'l60', kind: 'loader', name: 'Hjullaster L60', price: 260000, need: 6, desc: 'Laster dumperen med 3,5 m³ i hvert tak.' },
+  { id: 'grader', kind: 'grader', name: 'Veihøvel', price: 290000, need: 9, rent: true, desc: 'Finplanerer vei og tomter i tynne lag.' },
+  { id: 'a40', kind: 'truck', size: 1, name: 'Dumper A40', price: 310000, need: 10, desc: 'Større leddumper som tar 18 m³.' },
+  { id: 'a60', kind: 'truck', size: 2, name: 'Dumper A60', price: 760000, need: 17, desc: 'Den største leddumperen, 28 m³.' },
+  { id: 'drill', kind: 'drill', name: 'Borerigg', price: 380000, need: 18, rent: true, desc: 'Borer og lader hull som gir store kratre.' },
+];
+// Satsene i GAME-DESIGN.md gjelder per time spilling. Et døgn i spillet varer tolv minutter, så her er de delt på fem.
+export const DAYS_PER_HOUR = 5;
+export const RATE = { loanCap: .4, loan: .005 / DAYS_PER_HOUR, leaseStart: .08, lease: .012 / DAYS_PER_HOUR, rent: .03 / DAYS_PER_HOUR, resale: .6, bankrupt: -80000, slots: 5, hallSlots: 6 };
+const REQUIRED = ['excavator', 'truck', 'dozer'];   // firmaet kan ikke kvitte seg med den siste av disse
 
 /* Firmanivå: 30 nivåer i fem klasser. Poeng kommer av omsetning (1 per 100 kr) og av fullførte jobber. Et nytt nivå gir tilgang, ikke penger. */
 export const CLASSES = ['Enmannsfirma', 'Gravefirma', 'Entreprenør', 'Anleggsfirma', 'Storentreprenør'];
@@ -32,12 +47,6 @@ export const UPGRADES = [
   ladder('fuel', 'Dieselavtale', [18, 16.5, 15, 13.5, 12, 10.5], 'kr per liter', [5, 9, 14, 20, 27]),
   ladder('blast', 'Billigere sprengstoff', [1500, 1300, 1100, 900, 700, 500], 'kr per ladning', [6, 11, 16, 21, 28]),
   ladder('deal', 'Bedre malmpris', [0, 5, 10, 15, 20, 25], '%', [9, 13, 18, 24, 29]),
-  // Maskiner. De ligger i verkstedet til forhandleren kommer i fase 2.
-  { id: 'roller', name: 'Vals som pakker veien', machine: true, levels: [0, 1], unit: '', cost: [150000], need: [4] },
-  { id: 'loader', name: 'Hjullaster som laster dumperen', machine: true, levels: [0, 1], unit: '', cost: [260000], need: [6] },
-  { id: 'grader', name: 'Veihøvel som finplanerer', machine: true, levels: [0, 1], unit: '', cost: [290000], need: [9] },
-  { id: 'dumper', name: 'Større dumper', machine: true, levels: [0, 1, 2], labels: ['A25, 13 tonn', 'A40, 21 tonn', 'A60, 31 tonn'], unit: '', cost: [310000, 760000], need: [10, 17] },
-  { id: 'drill', name: 'Borerigg for dype sprengninger', machine: true, levels: [0, 1], unit: '', cost: [380000], need: [18] },
 ];
 
 /* Historien: oppdragene løses i rekkefølge, kapittel for kapittel. De betaler lite, men gir firmapoeng. */
@@ -45,12 +54,12 @@ const near = (m, s, r) => Math.hypot(m.x - s.x, m.z - s.z) < r;
 export const CHAPTERS = ['Første spadetak', 'Vei til fjellet', 'Full drift', 'Byggherren', 'Storentreprenøren'];
 export const MISSIONS = [
   { ch: 0, title: 'Finn malmen', text: 'Grav ut 6 m³ ved den blå lomma. Hold inne musa der du vil grave.', goal: 6, unit: 'm³', get: g => g.stats.dug, pay: 1000, mark: 'pocket' },
-  { ch: 0, title: 'Last dumperen', text: 'Sving skuffa over lasteplanet og tøm med mellomrom. Få 6 m³ på planet.', goal: 6, unit: 'm³', get: g => g.truck.bed.volume, pay: 1000, mark: 'truck' },
+  { ch: 0, title: 'Last dumperen', text: 'Sving skuffa over lasteplanet og tøm med mellomrom. Få 6 m³ på planet.', goal: 6, unit: 'm³', get: g => Math.max(0, ...g.trucks.map(t => t.bed.volume)), pay: 1000, mark: 'truck' },
   { ch: 0, title: 'Første leveranse', text: 'Kjør dumperen ned til mottaket, rygg inn på risten og tipp.', goal: 1.5, unit: 'm³ malm', get: g => g.stats.ore, pay: 2000, mark: 'depot' },
   { ch: 0, title: 'Første kunde', text: 'Åpne kontoret med O, ta en kontrakt og lever innen fristen.', goal: 1, unit: 'kontrakt', get: g => g.progress.done, pay: 2500 },
   { ch: 1, title: 'Rydd traseen', text: 'Hovedåren ligger oppe i fjellet. Fell 15 trær der veien skal gå.', goal: 15, unit: 'trær', get: g => g.nature.felled, pay: 3000, mark: 'ledge' },
-  { ch: 1, title: 'Vei opp brattkanten', text: 'Skjær og fyll en vei, og kjør dumperen opp på platået.', goal: 1, unit: '', get: g => +near(g.truck, LEDGE, 8), pay: 6000, mark: 'ledge' },
-  { ch: 1, title: 'Fram til hovedåren', text: 'Fortsett veien og få dumperen helt opp til den blå åren.', goal: 1, unit: '', get: g => +near(g.truck, VEIN, 13), pay: 8000, mark: 'vein' },
+  { ch: 1, title: 'Vei opp brattkanten', text: 'Skjær og fyll en vei, og kjør dumperen opp på platået.', goal: 1, unit: '', get: g => +g.trucks.some(t => near(t, LEDGE, 8)), pay: 6000, mark: 'ledge' },
+  { ch: 1, title: 'Fram til hovedåren', text: 'Fortsett veien og få dumperen helt opp til den blå åren.', goal: 1, unit: '', get: g => +g.trucks.some(t => near(t, VEIN, 13)), pay: 8000, mark: 'vein' },
   { ch: 2, title: 'Full drift', text: 'Nå er det bare å hente. Lever til sammen 60 m³ azuritt til mottaket.', goal: 60, unit: 'm³ malm', get: g => g.stats.ore, pay: 12000, mark: 'depot' },
   { ch: 2, title: 'Et navn i bygda', text: 'Ta kontrakter og voks. Bli gravefirma, som er nivå 7.', goal: 7, unit: 'firmanivå', get: g => g.progress.rank, pay: 6000 },
   { ch: 2, title: 'Verkstedkunde', text: 'Invester i maskinene. Kjøp tre oppgraderinger i verkstedet med B.', goal: 3, unit: 'oppgraderinger', get: g => g.progress.steps, pay: 5000 },
@@ -58,7 +67,7 @@ export const MISSIONS = [
   { ch: 3, title: 'Byggmesteren', text: 'Kjør grus fra gruslageret og tipp den på tomta, så reises eneboligen.', goal: 1, unit: 'bygg', get: g => g.progress.built, pay: 8000, mark: 'plot' },
   { ch: 3, title: 'Massetransport', text: 'Veien i dalen skal utvides. Kjør til sammen 150 m³ masse til mottaket.', goal: 150, unit: 'm³', get: g => g.stats.sold, pay: 12000, mark: 'depot' },
   { ch: 3, title: 'Sprengningsarbeid', text: 'Fjellet må ned. Sett av 10 ladninger. K legger og L sprenger.', goal: 10, unit: 'ladninger', get: g => g.stats.blasts, pay: 8000 },
-  { ch: 4, title: 'Maskinparken', text: 'Spar til din første nye maskin og kjøp den i verkstedet.', goal: 1, unit: 'maskin', get: g => g.progress.machines, pay: 10000 },
+  { ch: 4, title: 'Maskinparken', text: 'Skaff firmaet en ny maskin hos forhandleren med P. Du kan kjøpe eller lease.', goal: 1, unit: 'maskin', get: g => g.progress.machines, pay: 10000 },
   { ch: 4, title: 'Storleveransen', text: 'Smelteverket vil ha alt du klarer. Lever til sammen 300 m³ azuritt.', goal: 300, unit: 'm³ malm', get: g => g.stats.ore, pay: 20000, mark: 'depot' },
   { ch: 4, title: 'Eget anlegg', text: 'Bygg knuseverket, så malmen er verdt mer og grusen blir din egen.', goal: 1, unit: '', get: g => +g.progress.has('crusher'), pay: 10000 },
   { ch: 4, title: 'Millionbedriften', text: 'Få firmaet over én million kroner i samlet omsetning.', goal: 1e6, unit: 'kr', get: g => g.stats.earned, pay: 10000 },
@@ -113,7 +122,8 @@ export const STREAK_MAX = 5;
 // Det som blir tilgjengelig på et nivå, til visning før spilleren når det.
 export function unlocksAt(n) {
   const out = [];
-  for (const u of UPGRADES) u.need.forEach((need, i) => { if (need === n) out.push(u.labels ? `Dumper ${u.labels[i + 1].split(',')[0]}` : u.machine ? u.name.split(' ')[0] : `${u.name}, trinn ${i + 1}`); });
+  for (const m of MODELS) if (m.need === n && n > 1) out.push(m.name);
+  for (const u of UPGRADES) u.need.forEach((need, i) => { if (need === n) out.push(`${u.name}, trinn ${i + 1}`); });
   for (const s of SITES) if (s.need === n) out.push(s.name);
   for (const t of TIERS) if (t.need === n) out.push(`${['Små', 'Mellomstore', 'Store'][TIERS.indexOf(t)]} kontrakter`);
   if (n === MAX_LEVEL) out.push('Tittelen Fjellets herre');
@@ -128,6 +138,9 @@ export class Progress {
     this.done = 0; this.day = 1; this.t = 0; this.goals = Object.fromEntries(GOALS.map(g => [g.id, 0]));
     this.sites = SITES.map(() => ({ stage: 0, gravel: 0, ore: 0, t: 0, tier: 1 }));   // stage: 0 planeres, 1 venter på materialer, 2 bygges, 3 ferdig
     this.project = -1;   // tomta som er i arbeid, eller -1
+    // Maskinparken: hver maskin har et eget nummer, en modell og en eieform (own, lease eller rent). Firmaet starter med tre.
+    this.fleet = [{ uid: 1, model: 'ex21', how: 'own', start: true, cond: 1 }, { uid: 2, model: 'a25', how: 'own', start: true, cond: 1 }, { uid: 3, model: 'd6', how: 'own', start: true, cond: 1 }];
+    this.nextUid = 4; this.loan = 0;
   }
   // Alle inntekter går gjennom her, så firmaet vokser av alt spilleren tjener. rank er firmanivået, fra 1 til 30.
   earn(kr, xp = kr / 100) {
@@ -136,8 +149,8 @@ export class Progress {
   }
   // Hvor langt det er igjen til neste firmanivå, fra 0 til 1.
   get toNext() { return this.rank >= MAX_LEVEL ? 1 : (this.xp - XP[this.rank]) / (XP[this.rank + 1] - XP[this.rank]); }
-  get steps() { return UPGRADES.reduce((n, u) => n + (u.machine ? 0 : this.level[u.id] ?? 0), 0); }      // kjøpte oppgraderingstrinn
-  get machines() { return UPGRADES.reduce((n, u) => n + (u.machine ? this.level[u.id] ?? 0 : 0), 0); }   // kjøpte maskiner
+  get steps() { return UPGRADES.reduce((n, u) => n + (this.level[u.id] ?? 0), 0); }                          // kjøpte oppgraderingstrinn
+  get machines() { return this.fleet.filter(u => !u.start && u.how !== 'rent').length; }                       // maskiner skaffet utover de tre første
   // Markedet går i langsomme bølger rundt 1, så det lønner seg å levere når prisen er høy.
   get market() { return 1 + .2 * Math.sin(this.t / 140) + .08 * Math.sin(this.t / 37 + 2); }
   get rising() { return Math.cos(this.t / 140) / 140 * .2 + Math.cos(this.t / 37 + 2) / 37 * .08 > 0; }
@@ -146,7 +159,42 @@ export class Progress {
   get oreKr() { return this.oreBase * this.market * (1 + this.value('deal') / 100); }
   get oreName() { return this.has('smelter') ? 'Kobber' : this.has('washer') ? 'Konsentrat' : this.has('crusher') ? 'Knust malm' : 'Råmalm'; }
   // Service: en femtedel av maskinens verdi for en helt nedslitt maskin, halv pris med eget verksted.
-  serviceCost(m) { const v = VALUE[m.key]; return v ? Math.round((Array.isArray(v) ? v[m.size ?? 0] : v) * .2 * (1 - m.cond) * (this.has('workshop') ? .5 : 1) / 100) * 100 : 0; }
+  serviceCost(m) { const u = this.fleet.find(x => x.uid === m.uid); return u ? Math.round(this.model(u).price * .2 * (1 - m.cond) * (this.has('workshop') ? .5 : 1) / 100) * 100 : 0; }
+  /* Maskinpark */
+  model(u) { return MODELS.find(m => m.id === u.model); }
+  get slots() { return RATE.slots + (this.has('hall') ? RATE.hallSlots : 0); }
+  // Det forhandleren gir for en maskin: 60 % av prisen, ganger tilstanden.
+  unitValue(u) { return Math.round(this.model(u).price * RATE.resale * (u.cond ?? 1) / 100) * 100; }
+  get fleetValue() { return this.fleet.reduce((n, u) => n + (u.how === 'own' ? this.model(u).price * (u.cond ?? 1) : 0), 0); }
+  dayFee(u) { const p = this.model(u).price; return u.how === 'lease' ? Math.round(p * RATE.lease) : u.how === 'rent' ? Math.round(p * RATE.rent) : 0; }
+  get dayCost() { return this.fleet.reduce((n, u) => n + this.dayFee(u), 0) + Math.round(this.loan * RATE.loan); }
+  // Det som betales med en gang: hele prisen ved kjøp, 8 % ved leasing, og første døgn ved leie.
+  startCost(m, how) { return how === 'own' ? m.price : Math.round(m.price * (how === 'lease' ? RATE.leaseStart : RATE.rent)); }
+  cantAcquire(id, how) {
+    const m = MODELS.find(x => x.id === id);
+    return this.rank < m.need ? `Krever nivå ${m.need}` : how === 'rent' && !m.rent ? 'Kan ikke leies' : this.fleet.length >= this.slots ? 'Ingen ledig plass i maskinparken' : this.money < this.startCost(m, how) ? 'Du har ikke råd' : null;
+  }
+  acquire(id, how) {
+    if (this.cantAcquire(id, how)) return null;
+    this.money -= this.startCost(MODELS.find(x => x.id === id), how);
+    const u = { uid: this.nextUid++, model: id, how, cond: 1 }; this.fleet.push(u); return u;
+  }
+  lastOfKind(u) { const kind = this.model(u).kind; return REQUIRED.includes(kind) && this.fleet.filter(x => this.model(x).kind === kind).length < 2; }
+  cantRelease(uid) {
+    const u = this.fleet.find(x => x.uid === uid); if (!u) return 'Finnes ikke';
+    const left = this.fleetValue - (u.how === 'own' ? this.model(u).price * (u.cond ?? 1) : 0);
+    return this.lastOfKind(u) ? 'Firmaet må ha minst én av denne typen' : this.loan > left * RATE.loanCap ? 'Betal ned på lånet først' : null;
+  }
+  // Selger en maskin firmaet eier, eller leverer tilbake en som er leaset eller leid.
+  release(uid) {
+    if (this.cantRelease(uid)) return null;
+    const u = this.fleet.find(x => x.uid === uid), got = u.how === 'own' ? this.unitValue(u) : 0;
+    this.fleet.splice(this.fleet.indexOf(u), 1); this.money += got; return { unit: u, got };
+  }
+  /* Bank: lån på opptil 40 % av verdien på maskinene firmaet eier. */
+  get loanCap() { return Math.floor(this.fleetValue * RATE.loanCap / 1000) * 1000; }
+  borrow(kr) { const k = Math.min(kr, this.loanCap - this.loan); if (k <= 0) return 0; this.loan += k; this.money += k; return k; }
+  repay(kr) { const k = Math.min(kr, this.loan, Math.max(0, this.money)); if (k <= 0) return 0; this.loan -= k; this.money -= k; return k; }
   mission() { return MISSIONS[this.step]; }
   check(game) {
     const m = this.mission();
@@ -162,7 +210,17 @@ export class Progress {
       if (k < g.tiers.length && g.get(game) >= g.tiers[k]) { this.goals[g.id] = k + 1; this.earn(g.pay[k]); this.news.push(`Milepæl: ${g.name}, ${g.tiers[k].toLocaleString('nb-NO')}${g.unit ? ' ' + g.unit : ''}. Premie ${g.pay[k].toLocaleString('nb-NO')} kr.`); }
     }
   }
-  newDay() { this.day++; }
+  // Nytt døgn: leasing, leie og renter trekkes. Er kontoen dypt i minus, tar banken den nyeste maskinen firmaet eier.
+  // Returnerer numrene på maskiner som er tatt, så spillet kan fjerne dem.
+  newDay() {
+    this.day++; const c = this.dayCost, gone = [];
+    if (c) { this.money -= c; this.news.push(`Dag ${this.day}. Leasing, leie og renter: ${c.toLocaleString('nb-NO')} kr.`); }
+    if (this.money < RATE.bankrupt) {
+      const u = [...this.fleet].reverse().find(x => x.how === 'own' && !this.lastOfKind(x));
+      if (u) { const got = this.unitValue(u); this.fleet.splice(this.fleet.indexOf(u), 1); this.money += got; gone.push(u.uid); this.news.push(`Kontoen er tom. Banken har tatt ${this.model(u).name} for ${got.toLocaleString('nb-NO')} kr.`); }
+    }
+    return gone;
+  }
   /* Oppgraderinger */
   locked(id) { const u = UPGRADES.find(u => u.id === id); return (u.need?.[this.level[id]] ?? 0) > this.rank; }
   price(id) { return UPGRADES.find(u => u.id === id).cost[this.level[id]]; }

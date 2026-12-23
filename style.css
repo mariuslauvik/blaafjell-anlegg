@@ -57,6 +57,13 @@ kbd{font:600 14px/1 Barlow,sans-serif;padding:3px 6px;border-radius:4px;backgrou
 #shop header button{background:rgba(255,246,234,.14);color:var(--ink)}
 #shop ul{list-style:none}#shop li{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 0;border-top:1px solid rgba(255,246,234,.16)}
 #shop li b{display:block}#shop li button{flex:none}
+#purseBtns{display:flex;gap:6px}#purseBtns button{min-height:40px;padding:0 12px}#dealerBtn{background:rgba(255,246,234,.16);color:var(--ink)}
+#dealer{position:fixed;left:50%;top:96px;transform:translateX(-50%);width:min(680px,calc(100vw - 32px));max-height:calc(100vh - 120px);overflow:auto;padding:16px;border-radius:8px;background:var(--soil)}
+#dealer header{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}#dealer header button{background:rgba(255,246,234,.14);color:var(--ink)}
+#dealer p{font-size:15px;color:var(--dim)}#dealer h3{font:700 14px/1 var(--head);letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin:16px 0 2px}
+#dealer ul{list-style:none;margin:0;padding:0}#dealer li{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 0;border-top:1px solid rgba(255,246,234,.16)}
+#dealer li b{display:block}#dealer li>div:first-child{flex:1}#dealer .acts{display:grid;gap:4px;flex:none}#dealer li button{min-height:32px;font-size:14px;padding:0 12px}
+#dealer .acts button+button{background:rgba(255,246,234,.16);color:var(--ink)}
 #chapter{font:700 13px/1 var(--head);letter-spacing:.12em;text-transform:uppercase;color:var(--yellow)}
 #jobs{width:min(560px,calc(100vw - 32px))}
 #tabs{display:flex;gap:6px;margin:8px 0}#tabs button{min-height:36px;background:rgba(255,246,234,.12);color:var(--ink)}#tabs button[aria-pressed=true]{background:var(--yellow);color:#2a1408}

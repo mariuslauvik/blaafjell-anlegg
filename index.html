@@ -25,7 +25,7 @@
     <section id="work"><div id="job" hidden><b></b><div class="bar"><i></i></div><small></small></div><button id="jobsBtn">Kontor <kbd>O</kbd></button></section>
     <p id="keys" hidden></p>
   </div>
-  <section id="purse"><strong id="money"></strong><div id="rank"><b></b><div class="bar"><i></i></div><small id="nextTxt"></small><small id="clock"></small><small id="oreTxt"></small></div><button id="shopBtn">Verksted <kbd>B</kbd></button></section>
+  <section id="purse"><strong id="money"></strong><div id="rank"><b></b><div class="bar"><i></i></div><small id="nextTxt"></small><small id="clock"></small><small id="oreTxt"></small></div><div id="purseBtns"><button id="dealerBtn">Forhandler <kbd>P</kbd></button><button id="shopBtn">Verksted <kbd>B</kbd></button></div></section>
   <canvas id="map" width="170" height="170" aria-label="Kart"></canvas>
   <p id="msg" role="status"></p>
   <section id="dash">
@@ -55,8 +55,9 @@
   </section>
 </div>
 <section id="shop" hidden aria-label="Verksted"><header><h2>Verksted</h2><button id="shopClose">Lukk</button></header><ul></ul></section>
+<section id="dealer" hidden aria-label="Forhandler"><header><h2>Forhandler</h2><button id="dealerClose">Lukk</button></header><p id="dealerInfo"></p><h3>Til salgs</h3><ul id="dealerList"></ul><h3>Maskinparken din</h3><ul id="fleetList"></ul></section>
 <section id="jobs" hidden aria-label="Kontor"><header><h2>Kontor</h2><button id="jobsClose">Lukk</button></header>
-  <nav id="tabs"><button data-tab="jobs" aria-pressed="true">Kontrakter</button><button data-tab="sites" aria-pressed="false">Bygg</button><button data-tab="story" aria-pressed="false">Historien</button><button data-tab="goals" aria-pressed="false">Milepæler</button></nav>
+  <nav id="tabs"><button data-tab="jobs" aria-pressed="true">Kontrakter</button><button data-tab="sites" aria-pressed="false">Bygg</button><button data-tab="bank" aria-pressed="false">Bank</button><button data-tab="story" aria-pressed="false">Historien</button><button data-tab="goals" aria-pressed="false">Milepæler</button></nav>
   <p id="streak"></p><ul></ul><div id="jobsFoot"></div></section>
 <section id="pause" hidden aria-label="Pause">
   <h2>Pause</h2>

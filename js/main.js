@@ -8,7 +8,7 @@ import { Landscape, makeSky } from './landscape.js';
 import { Nature } from './nature.js';
 import { Excavator, Truck, Dozer, Roller, Loader, Grader, Drill, useSoilMap, GEARS } from './machines.js';
 import { buildSite, SHED } from './site.js';
-import { Progress, UPGRADES, MISSIONS, CHAPTERS, GOALS, TIERS, REROLL, PRICE, SITES, siteShare, saleValue, levelName, nextUnlock, tierCost, jobText, jobUnit, jobDone } from './progress.js';
+import { Progress, UPGRADES, MISSIONS, CHAPTERS, GOALS, TIERS, REROLL, PRICE, SITES, MODELS, RATE, siteShare, saleValue, levelName, nextUnlock, tierCost, jobText, jobUnit, jobDone } from './progress.js';
 import { Sound } from './sound.js';
 import { saveGame, loadGame, clearGame } from './storage.js';
 import { makePost, loadSkyLight, loadGround } from './looks.js';
@@ -54,7 +54,12 @@ const lamp = new THREE.SpotLight(0xfff0d0, 0, 70, .7, .55, 1.2); scene.add(lamp,
 let clockT = .22, dayF = 1;   // 0 er soloppgang, 0,7 solnedgang
 const ramp = (a, b, x) => clamp((x - a) / (b - a), 0, 1);
 function daylight(dt) {
-  clockT += dt / DAY; if (clockT >= 1) { clockT -= 1; progress.newDay(); }
+  clockT += dt / DAY;
+  if (clockT >= 1) {   // nytt døgn: faste kostnader trekkes, og banken kan ta en maskin hvis kontoen er tom
+    clockT -= 1; syncConds();
+    for (const uid of progress.newDay()) { const m = world.machines.find(x => x.uid === uid); if (m) removeMachine(m); }
+    drawFleet(); dirtySave = true;
+  }
   const day = clockT < .7, th = Math.PI * (day ? clockT / .7 : (clockT - .7) / .3), el = Math.sin(th);
   sunDir.set(-Math.cos(th) * .78, Math.max(.07, el * .8), .5).normalize();
   dayF = day ? ramp(.02, .3, el) : 0;
@@ -100,31 +105,46 @@ const siteLabel = c => c.st.stage === 0 ? `${c.name}: ${Math.round(siteNow * 100
 nature.onFell = () => { progress.earn(TIMBER); };
 nature.onLand = t => { feel.hit(.5 * Math.min(1, 40 / (10 + Math.hypot(t.x - active.x, t.z - active.z)))); for (let k = 0; k < 6; k++) dust.puff(t.x + Math.sin(t.dir) * k * 1.5 * t.size, t.y + .5, t.z + Math.cos(t.dir) * k * 1.5 * t.size, 2); };
 
-world.excavator = new Excavator(world, POCKET.x - 8, POCKET.z + 4, 2);
-world.truck = new Truck(world, POCKET.x - 15.5, POCKET.z - .5, -.74);
-world.dozer = new Dozer(world, POCKET.x - 1, POCKET.z + 15, 2.6);
-world.machines.push(world.excavator, world.truck, world.dozer);
-active = world.excavator;
-
-// Bytter dumperen ut med en annen størrelse. Lasten, dieselen og plassen følger med.
-function swapTruck(size) {
-  const old = world.truck, i = world.machines.indexOf(old), load = old.bed.save(); debris.detachBed(old.bed); scene.remove(old.root);
-  const t = world.truck = new Truck(world, old.x, old.z, old.yaw, size); Object.assign(t, { gear: old.gear, fuel: old.fuel }); world.machines[i] = t;
-  if (active === old) active = t;
-  if (load.v > .05) debris.fillBed(t.bed, load);
+/* ---------- Maskinparken ---------- */
+// Maskinene i verden bygges fra maskinparken i progress.fleet, så firmaet kan ha flere av samme slag.
+// world.truck, world.excavator og world.dozer gir maskinen av det slaget som spilleren sitter i, eller den nærmeste.
+const MAKE = { excavator: Excavator, truck: Truck, dozer: Dozer, roller: Roller, loader: Loader, grader: Grader, drill: Drill };
+const START_POS = { excavator: [POCKET.x - 8, POCKET.z + 4, 2], truck: [POCKET.x - 15.5, POCKET.z - .5, -.74], dozer: [POCKET.x - 1, POCKET.z + 15, 2.6] };
+const PARK = [[-58, 60], [-64, 54], [-66, 46], [-75, 52], [-58, 44], [-70, 40], [-52, 52], [-80, 60], [-50, 62], [-62, 38], [-74, 44]];   // oppstillingsplassen ved mottaket
+const nearest = k => {
+  if (active?.key === k) return active;
+  const a = active ?? { x: 0, z: 0 }; let best = null, bd = Infinity;
+  for (const m of world.machines) if (m.key === k) { const d = (m.x - a.x) ** 2 + (m.z - a.z) ** 2; if (d < bd) { bd = d; best = m; } }
+  return best;
+};
+Object.defineProperties(world, { excavator: { get: () => nearest('excavator') }, truck: { get: () => nearest('truck') }, dozer: { get: () => nearest('dozer') }, trucks: { get: () => world.machines.filter(m => m.key === 'truck') } });
+function spawn(u, at) {
+  const model = MODELS.find(x => x.id === u.model), spot = at ?? [...(PARK.find(([x, z]) => !world.machines.some(m => Math.hypot(m.x - x, m.z - z) < 6.5)) ?? PARK[0]), 2.4];
+  const m = model.kind === 'truck' ? new Truck(world, ...spot, model.size) : new MAKE[model.kind](world, ...spot);
+  m.uid = u.uid; m.modelId = u.model; m.cond = u.cond ?? 1; world.machines.push(m); return m;
 }
+function removeMachine(m) {
+  if (active === m) { person.place(m.x, m.z, m.yaw); person.root.visible = true; active = person; cam.dist = 7; cam.cab = false; }
+  if (m.bed) debris.detachBed(m.bed);
+  if (m.guide) scene.remove(m.guide);
+  scene.remove(m.root); world.machines.splice(world.machines.indexOf(m), 1);
+}
+// Gjør maskinene i verden like maskinparken: fjerner dem som er solgt, og setter ut dem som mangler.
+function syncFleet() {
+  for (const m of [...world.machines]) if (!progress.fleet.some(u => u.uid === m.uid && u.model === m.modelId)) removeMachine(m);
+  for (const u of progress.fleet) if (!world.machines.some(m => m.uid === u.uid)) spawn(u, u.start ? START_POS[progress.model(u).kind] : null);
+}
+// Tilstanden ligger på maskinen. Den kopieres til maskinparken før noe regnes ut fra den.
+const syncConds = () => { for (const u of progress.fleet) { const m = world.machines.find(x => x.uid === u.uid); if (m) u.cond = m.cond; } };
+syncFleet(); active = world.machines[0];
+
 function applyUpgrades() {
-  world.excavator.cap = progress.value('bucket'); world.excavator.bucket.scale.setScalar(1 + progress.level.bucket * .08);
-  if (world.truck.size !== progress.value('dumper')) swapTruck(progress.value('dumper'));
-  world.truck.setCap(progress.value('bed') * world.truck.capK);
-  world.truck.fmaxAll = 105e3 * world.truck.heavy * progress.value('engine') / 100; world.truck.vtop = 9.5 * (1 + progress.level.engine * .04);   // motoren gir først og fremst kraft i bakker, og litt toppfart
-  world.dozer.bladeW = progress.value('blade');
-  if (progress.level.roller && !world.roller) { world.roller = new Roller(world, -58, 60, 2.4); world.machines.push(world.roller); drawFleet(); }
-  if (progress.level.loader && !world.loader) { world.loader = new Loader(world, -64, 55, 2.4); world.machines.push(world.loader); drawFleet(); }
-  if (progress.level.grader && !world.grader) { world.grader = new Grader(world, -66, 50, 2.4); world.machines.push(world.grader); drawFleet(); }
-  if (progress.level.drill && !world.drill) { world.drill = new Drill(world, -72, 56, 2.4); world.machines.push(world.drill); drawFleet(); }
-  world.excavator.hyd = progress.value('hydraulics') / 100;
-  for (const m of world.machines) { const full = m.fuel >= m.tank - .5; m.tank = progress.value('tank') * (m === world.truck ? 1.4 * m.k ** 2 : 1); if (full) m.fuel = m.tank; }
+  for (const m of world.machines) {
+    if (m.key === 'excavator') { m.cap = progress.value('bucket'); m.bucket.scale.setScalar(1 + progress.level.bucket * .08); m.hyd = progress.value('hydraulics') / 100; }
+    if (m.key === 'truck') { m.setCap(progress.value('bed') * m.capK); m.fmaxAll = 105e3 * m.heavy * progress.value('engine') / 100; m.vtop = 9.5 * (1 + progress.level.engine * .04); }   // motoren gir først og fremst kraft i bakker
+    if (m.key === 'dozer') m.bladeW = progress.value('blade');
+    const full = m.fuel >= m.tank - .5; m.tank = progress.value('tank') * (m.key === 'truck' ? 1.4 * m.k ** 2 : 1); if (full) m.fuel = m.tank;
+  }
 }
 
 /* ---------- Styring ---------- */
@@ -148,12 +168,13 @@ function onFoot() {
 }
 addEventListener('keydown', e => {
   if (document.body.classList.contains('intro') || e.metaKey || e.ctrlKey) return;
-  if (e.code === 'Escape') { if (e.repeat) return; if (!$('#shop').hidden || !$('#jobs').hidden) { toggleShop(false); toggleJobs(false); } else togglePause(); return; }
+  if (e.code === 'Escape') { if (e.repeat) return; if (!$('#shop').hidden || !$('#jobs').hidden || !$('#dealer').hidden) { toggleShop(false); toggleJobs(false); toggleDealer(false); } else togglePause(); return; }
   if (paused) return;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
-  if (/^Digit[1-7]$/.test(e.code)) select(+e.code[5] - 1);
+  if (/^Digit[1-9]$/.test(e.code)) select(+e.code[5] - 1);
+  if (e.code === 'KeyP') toggleDealer();
   if (e.code === 'Tab') select((world.machines.indexOf(active) + 1) % world.machines.length);
   if (e.code === 'KeyB') toggleShop();
   if (e.code === 'KeyO') toggleJobs();
@@ -190,10 +211,10 @@ canvas.addEventListener('wheel', e => {
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), aim = new THREE.Vector3();
 function findAim() {
   ndc.set(mouse.x / innerWidth * 2 - 1, 1 - mouse.y / innerHeight * 2); ray.setFromCamera(ndc, camera);
-  const o = ray.ray.origin, d = ray.ray.direction;
+  const o = ray.ray.origin, d = ray.ray.direction, trucks = world.trucks;
   for (let s = 2, step = .4; s < 90; s += step) {
     const x = o.x + d.x * s, y = o.y + d.y * s, z = o.z + d.z * s;
-    if (y < terrain.sample(x, z) || (y < world.truck.rimY && world.truck.holds(x, z))) return aim.set(x, y, z);
+    if (y < terrain.sample(x, z) || trucks.some(t => y < t.rimY && t.holds(x, z))) return aim.set(x, y, z);
   }
   return aim.set(o.x + d.x * 40, 0, o.z + d.z * 40);
 }
@@ -308,7 +329,9 @@ function introCamera(time) {
 
 /* ---------- Skjermtekst ---------- */
 function drawFleet() {
-  $('#fleet').innerHTML = world.machines.map((m, i) => `<button data-i="${i}" aria-pressed="${m === active}"><kbd>${i + 1}</kbd> ${m.name}</button>`).join('');
+  // Har firmaet flere like maskiner, får de nummer etter navnet.
+  const seen = {}, many = {}; for (const m of world.machines) many[m.name] = (many[m.name] ?? 0) + 1;
+  $('#fleet').innerHTML = world.machines.map((m, i) => { const n = seen[m.name] = (seen[m.name] ?? 0) + 1; return `<button data-i="${i}" aria-pressed="${m === active}"><kbd>${i + 1}</kbd> ${m.name}${many[m.name] > 1 ? ' ' + n : ''}</button>`; }).join('');
 }
 $('#fleet').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { select(+b.dataset.i); canvas.focus(); } });
 const HELP = {
@@ -321,7 +344,7 @@ const HELP = {
   drill: [['W A S D', 'kjør'], ['Mellomrom', 'hold for å bore og lade'], ['L', 'spreng']],
   loader: [['W A S D', 'kjør inn i massen'], ['Q E', 'senk og løft skuffa'], ['Mellomrom', 'tøm']],
 };
-const COMMON = [['H', 'skjul hjelp'], ['Enter', 'gå ut eller inn'], ['X', 'førerhus'], ['K', 'dynamitt'], ['L', 'spreng'], ['T', 'fyll diesel'], ['O', 'kontor'], ['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd'], ['Esc', 'pause']];
+const COMMON = [['H', 'skjul hjelp'], ['P', 'forhandler'], ['Enter', 'gå ut eller inn'], ['X', 'førerhus'], ['K', 'dynamitt'], ['L', 'spreng'], ['T', 'fyll diesel'], ['O', 'kontor'], ['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd'], ['Esc', 'pause']];
 function drawKeys() { $('#keys').innerHTML = [...HELP[active.key], ['V', `fart: ${GEARS[active.gear][0].toLowerCase()}`], ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; '); }
 const text = (s, v) => { const e = $(s); if (e.textContent !== v) e.textContent = v; };
 function drawHud() {
@@ -373,6 +396,37 @@ function drawShop() {
 }
 function toggleShop(on = $('#shop').hidden) { $('#shop').hidden = !on; if (on) drawShop(); else canvas.focus(); }
 $('#shopBtn').onclick = () => toggleShop(); $('#shopClose').onclick = () => toggleShop(false);
+/* Forhandleren: kjøp, leasing og leie av maskiner, og salg av dem firmaet har */
+function drawDealer() {
+  syncConds();
+  text('#dealerInfo', `${progress.fleet.length} av ${progress.slots} plasser i maskinparken er brukt.${progress.has('hall') ? '' : ' Maskinhallen gir seks til.'} Leasing og leie trekkes hvert døgn, som varer tolv minutter. Nå går det ${kr(progress.dayCost)} per døgn.`);
+  const sale = MODELS.map(m => {
+    const btn = (how, label) => { const why = progress.cantAcquire(m.id, how); return `<button data-buy="${m.id}" data-how="${how}" ${why ? `disabled title="${why}"` : ''}>${label}</button>`; };
+    return `<li><div><b>${m.name}</b><small>${m.desc}${progress.rank < m.need ? ` Krever nivå ${m.need}.` : ''}</small></div><div class="acts">${btn('own', `Kjøp ${kr(m.price)}`)}${btn('lease', `Leas: ${kr(progress.startCost(m, 'lease'))} nå, ${kr(m.price * RATE.lease)} per døgn`)}${m.rent ? btn('rent', `Lei: ${kr(m.price * RATE.rent)} per døgn`) : ''}</div></li>`;
+  }).join('');
+  const mine = progress.fleet.map(u => {
+    const m = progress.model(u), why = progress.cantRelease(u.uid), how = u.how === 'own' ? 'Eid' : u.how === 'lease' ? `Leaset, ${kr(progress.dayFee(u))} per døgn` : `Leid, ${kr(progress.dayFee(u))} per døgn`;
+    return `<li><div><b>${m.name}</b><small>${how}. Tilstand ${Math.round((u.cond ?? 1) * 100)} %.${why ? ' ' + why + '.' : ''}</small></div><button data-sell="${u.uid}" ${why ? 'disabled' : ''}>${u.how === 'own' ? `Selg for ${kr(progress.unitValue(u))}` : 'Lever tilbake'}</button></li>`;
+  }).join('');
+  if ($('#dealerList').innerHTML !== sale) $('#dealerList').innerHTML = sale;
+  if ($('#fleetList').innerHTML !== mine) $('#fleetList').innerHTML = mine;
+}
+function toggleDealer(on = $('#dealer').hidden) { $('#dealer').hidden = !on; if (on) { toggleShop(false); $('#jobs').hidden = true; drawDealer(); } else canvas.focus(); }
+$('#dealerBtn').onclick = () => toggleDealer(); $('#dealerClose').onclick = () => toggleDealer(false);
+$('#dealer').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.buy) {
+    const u = progress.acquire(b.dataset.buy, b.dataset.how); if (!u) return;
+    const m = spawn(u); applyUpgrades(); drawFleet(); drawDealer(); sound.chime(); dirtySave = true;
+    world.say(`${m.name} står klar på oppstillingsplassen ved mottaket.`);
+  }
+  if (b.dataset.sell) {
+    const uid = +b.dataset.sell, m = world.machines.find(x => x.uid === uid); syncConds();
+    const r = progress.release(uid); if (!r) return;
+    if (m) removeMachine(m); drawFleet(); drawKeys(); drawDealer(); dirtySave = true;
+    world.say(r.got ? `${progress.model(r.unit).name} er solgt for ${kr(r.got)}.` : `${progress.model(r.unit).name} er levert tilbake.`);
+  }
+});
 /* Kontoret: kontrakter, historien og milepæler */
 let tab = 'jobs';
 const num = n => Math.round(n).toLocaleString('nb-NO');
@@ -391,6 +445,15 @@ function drawJobs() {
     text('#streak', `Dag ${progress.day}. ${Math.min(progress.step, MISSIONS.length)} av ${MISSIONS.length} oppdrag løst.`);
     html = CHAPTERS.map((c, ch) => `<li class="head">Kapittel ${ch + 1} · ${c}</li>` + MISSIONS.map((m, i) => m.ch !== ch ? '' :
       `<li class="${i < progress.step ? 'done' : i === progress.step ? 'now' : ''}"><div><b>${i < progress.step ? '✓ ' : ''}${m.title}</b><small>${i <= progress.step ? m.text : 'Låses opp senere.'}</small></div><small>${kr(m.pay)}</small></li>`).join('')).join('');
+  } else if (tab === 'bank') {
+    syncConds(); const leased = progress.fleet.filter(u => u.how !== 'own').length;
+    text('#streak', 'Banken låner ut opptil 40 % av verdien på maskinene firmaet eier. Renter, leasing og leie trekkes hvert døgn, og et døgn varer tolv minutter.');
+    html = `<li><div><b>Lån: ${kr(progress.loan)}</b><small>Ramme ${kr(progress.loanCap)}. Renter ${kr(progress.loan * RATE.loan)} per døgn.</small></div></li>`
+      + `<li><div><b>Faste kostnader: ${kr(progress.dayCost)} per døgn</b><small>${leased} leasede og leide maskiner, pluss renter.</small></div></li>`
+      + `<li><div><b>Maskinene firmaet eier er verdt ${kr(progress.fleetValue)}</b><small>Faller kontoen under ${kr(RATE.bankrupt)}, tar banken den nyeste maskinen du eier.</small></div></li>`;
+    const room = progress.loanCap - progress.loan;
+    foot = `<button data-loan="25000" ${room < 1000 ? 'disabled' : ''}>Lån 25 000 kr</button><button data-loan="1e9" ${room < 1000 ? 'disabled' : ''}>Lån alt (${kr(Math.max(0, room))})</button>`
+      + `<button data-pay="25000" ${progress.loan < 1 || progress.money < 1 ? 'disabled' : ''}>Betal 25 000 kr</button><button data-pay="1e9" ${progress.loan < 1 || progress.money < 1 ? 'disabled' : ''}>Betal alt</button>`;
   } else if (tab === 'sites') {
     text('#streak', `${progress.built} av ${SITES.length} bygg står ferdig. Malmen selges nå som ${progress.oreName.toLowerCase()} for ${kr(progress.oreBase)} per m³, før marked og avtaler.`);
     html = SITES.map((s, i) => {
@@ -419,6 +482,8 @@ $('#jobs').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.i && progress.accept(+b.dataset.i, world)) { toggleJobs(false); dirtySave = true; world.say('Kontrakten er din. Klokka går!'); }
   if (b.dataset.do === 'reroll' && progress.reroll()) drawJobs();
+  if (b.dataset.loan) { syncConds(); const k = progress.borrow(+b.dataset.loan); if (k) { dirtySave = true; drawJobs(); world.say(`Lånt ${kr(k)}. Renter ${kr(progress.loan * RATE.loan)} per døgn.`); } }
+  if (b.dataset.pay) { const k = progress.repay(+b.dataset.pay); if (k) { dirtySave = true; drawJobs(); world.say(`Betalt ned ${kr(k)}. Lånet er nå ${kr(progress.loan)}.`); } }
   if (b.dataset.start != null && progress.start(+b.dataset.start)) { const s = SITES[+b.dataset.start]; dirtySave = true; toggleJobs(false); world.say(`${s.name}: tomta er stukket ut. Planer den med bulldoseren.`); }
   if (b.dataset.up != null && progress.upgradeSite(+b.dataset.up)) { dirtySave = true; drawJobs(); sound.chime(); world.say(`${SITES[+b.dataset.up].name} er bygget ut. Malmen er nå verdt ${kr(progress.oreBase)} per m³.`); }
   if (b.dataset.do === 'abandon') { if (b.dataset.sure) { const dep = progress.job?.deposit; progress.abandon(); drawJobs(); world.say(dep ? `Kontrakten er oppgitt. Depositumet på ${kr(dep)} er tapt.` : 'Kontrakten er oppgitt.'); } else { b.dataset.sure = 1; b.textContent = 'Sikker? Depositumet går tapt'; } }
@@ -452,7 +517,7 @@ $('#shop ul').addEventListener('click', e => {
     progress.money -= fee; active.cond = 1; dirtySave = true; drawShop(); sound.chime(); return world.say(`${active.name} er som ny. Service: ${kr(fee)}.`);
   }
   if (!progress.buy(b.dataset.id)) return;
-  applyUpgrades(); drawShop(); sound.chime(); world.say(b.dataset.id === 'grader' ? 'Veihøvelen står klar nede ved mottaket.' : b.dataset.id === 'drill' ? 'Boreriggen står klar nede ved mottaket.' : b.dataset.id === 'dumper' ? `${world.truck.name} er levert. Den står der den gamle sto.` : b.dataset.id === 'roller' ? 'Valsen står klar nede ved mottaket.' : b.dataset.id === 'loader' ? 'Hjullasteren står klar nede ved mottaket.' : 'Montert og klar.');
+  applyUpgrades(); drawShop(); sound.chime(); world.say('Montert og klar.');
 });
 
 /* Merker i verden */
@@ -494,8 +559,9 @@ function drawMap() {
 
 /* ---------- Lagring ---------- */
 function snapshot() {
+  syncConds();
   return { version: 2, terrain: terrain.save(), nature: nature.save(), stats: { ...world.stats }, machines: world.machines.map(m => m.save()),
-    progress: { money: progress.money, step: progress.step, plotDone: progress.plotDone, level: { ...progress.level }, xp: progress.xp, clock: clockT, v2: true, v3: true, v4: true, project: progress.project, sites: progress.sites.map(s => ({ ...s })), done: progress.done, day: progress.day, t: progress.t, goals: { ...progress.goals }, rank: progress.rank, streak: progress.streak, job: progress.job && { ...progress.job }, offers: progress.offers.map(o => ({ ...o })) } };
+    progress: { money: progress.money, step: progress.step, plotDone: progress.plotDone, level: { ...progress.level }, xp: progress.xp, clock: clockT, v2: true, v3: true, v4: true, v5: true, fleet: progress.fleet.map(u => ({ ...u })), nextUid: progress.nextUid, loan: progress.loan, project: progress.project, sites: progress.sites.map(s => ({ ...s })), done: progress.done, day: progress.day, t: progress.t, goals: { ...progress.goals }, rank: progress.rank, streak: progress.streak, job: progress.job && { ...progress.job }, offers: progress.offers.map(o => ({ ...o })) } };
 }
 const store = () => { if (dirtySave) { dirtySave = false; return saveGame(snapshot()); } };
 function restore(o) {
@@ -517,9 +583,16 @@ function restore(o) {
   }
   if (o.progress.clock != null) clockT = o.progress.clock;
   if (o.progress.xp == null) progress.earn(0, (o.stats.earned || 0) / 100);   // eldre lagring: firmanivået regnes ut fra det som er tjent
-  applyUpgrades();
+  // Før forhandleren lå maskinene som kjøp i verkstedet. De blir til maskiner firmaet eier.
+  if (!o.progress.v5) {
+    const lv = o.progress.level ?? {}; progress.fleet[1].model = ['a25', 'a40', 'a60'][lv.dumper ?? 0] ?? 'a25';
+    for (const [id, model] of [['roller', 'roller'], ['loader', 'l60'], ['grader', 'grader'], ['drill', 'drill']]) if (lv[id]) progress.fleet.push({ uid: progress.nextUid++, model, how: 'own', cond: 1 });
+  }
+  syncFleet(); applyUpgrades();
   terrain.load(o.terrain); nature.load(o.nature); land.update((i, h) => nature.cellChanged(i, h)); nature.drawCrystals();
-  o.machines.forEach((m, i) => (world.machines.find(x => x.key === m.key) ?? world.machines[i])?.restore(m));   // eldre lagringer har ikke navn på maskinene
+  // Hver maskin finner tilstanden sin på nummeret. Eldre lagringer har bare typen, og de aller eldste bare rekkefølgen.
+  const taken = new Set();
+  o.machines.forEach((s, i) => { const m = world.machines.find(x => s.uid != null && x.uid === s.uid) ?? world.machines.find(x => x.key === s.key && !taken.has(x)) ?? (s.key ? null : world.machines[i]); if (m) { taken.add(m); m.restore(s); } });
 }
 addEventListener('pagehide', store); document.addEventListener('visibilitychange', () => { if (document.hidden) store(); });
 window.claude?.hot?.snapshot?.(() => { store(); return {}; });
@@ -560,7 +633,7 @@ function step(dt) {
   if (said.left > 0 && (said.left -= dt) <= 0) $('#msg').classList.remove('on');
   feel.update(dt);
   if ((slow += dt) > .7) {
-    slow = 0; drawMap(); nature.drawCrystals(); if (!$('#shop').hidden) drawShop(); if (!$('#jobs').hidden) drawJobs();
+    slow = 0; drawMap(); nature.drawCrystals(); if (!$('#shop').hidden) drawShop(); if (!$('#jobs').hidden) drawJobs(); if (!$('#dealer').hidden) drawDealer();
     { const c = curSite(); if (c && c.st.stage === 0) { siteNow = siteShare(terrain, c, c.level); if (progress.siteFlat(c.i, siteNow)) sound.chime(); } }
   }
   dirtySave = true;
