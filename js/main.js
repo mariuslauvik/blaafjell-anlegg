@@ -683,6 +683,18 @@ for (let k = 0; k < 60; k++) for (const m of world.machines) m.step(1 / 60, IDLE
 applyUpgrades(); applySettings(); drawFleet(); drawKeys();
 const saved = await loadGame();
 if (saved) { restore(saved); drawKeys(); }
+// Testhjelp, bare på egen maskin: ?penger=20000000 i adressen gir kronene én gang, og ?niva=30 løfter firmaet til det nivået.
+// Parametrene fjernes fra adressen med en gang, så en ny innlasting ikke gir mer. Det gir ikke firmapoeng og teller ikke som omsetning.
+if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+  const q = new URLSearchParams(location.search), cash = Math.floor(+q.get('penger')), lvl = Math.min(30, Math.floor(+q.get('niva')));
+  if (cash > 0 || lvl > 0) {
+    if (cash > 0) progress.money += cash;
+    if (lvl > progress.rank) { progress.rank = lvl; progress.xp = Math.max(progress.xp, XP[lvl]); }
+    q.delete('penger'); q.delete('niva'); history.replaceState(null, '', location.pathname + (q.size ? '?' + q : ''));
+    dirtySave = true; await store();
+    progress.news.push('Testhjelp: ' + [cash > 0 ? kr(cash) + ' satt inn' : '', lvl > 0 ? 'firmaet er på nivå ' + progress.rank : ''].filter(Boolean).join(', ') + '.');
+  }
+}
 const play = $('#play'), fresh = $('#fresh');
 play.disabled = false; play.textContent = saved ? 'Fortsett' : 'Start motoren';
 play.onclick = () => { document.body.classList.remove('intro'); playing = true; world.say('Trykk H for å se tastene.'); sound.start(); moveCamera(0, true); drawMap(); canvas.focus(); };
