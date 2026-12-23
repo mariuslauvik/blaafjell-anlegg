@@ -7,7 +7,7 @@ import { Landscape, makeSky } from './landscape.js';
 import { Nature } from './nature.js';
 import { Excavator, Truck, Dozer, Roller, useSoilMap, GEARS } from './machines.js';
 import { buildSite, SHED } from './site.js';
-import { Progress, UPGRADES, MISSIONS, PLOT_PAY, plotShare, saleValue } from './progress.js';
+import { Progress, UPGRADES, MISSIONS, RANKS, FUEL, PLOT_PAY, plotShare, saleValue, jobText, jobUnit, jobDone } from './progress.js';
 import { Sound } from './sound.js';
 import { saveGame, loadGame, clearGame } from './storage.js';
 import { makePost, loadSkyLight, loadGround } from './looks.js';
@@ -16,6 +16,7 @@ import { Marks } from './marks.js';
 const $ = s => document.querySelector(s);
 const kr = n => Math.round(n).toLocaleString('nb-NO') + ' kr';
 const m3 = n => n.toLocaleString('nb-NO', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const clock = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 const canvas = $('#view');
 
 /* ---------- Scene ---------- */
@@ -47,7 +48,7 @@ const progress = new Progress();
 const TIMBER = 90, said = { text: '', left: 0 };
 let sale = 0, saleIdle = 0, active, dirtySave = false;
 const world = {
-  t: terrain, scene, nature, machines: [], stats: { dug: 0, ore: 0, earned: 0 },
+  t: terrain, scene, nature, machines: [], stats: { dug: 0, ore: 0, earned: 0, sold: 0 },
   obstacles: [{ x: SHED.x, z: SHED.z, r: SHED.r }, { x: GRAVEL.x, z: GRAVEL.z + 5, r: 5 }],
   say(text) { if (said.text === text && said.left > 0) return; said.text = text; said.left = 3.2; $('#msg').textContent = text; $('#msg').classList.add('on'); },
   pour: (mix, vol, pos, vel, spread, pv) => debris.emit(mix, vol, pos, vel, spread, pv),
@@ -55,12 +56,12 @@ const world = {
   // En klump har truffet bakken: mottaket kjøper den, ellers blir den en del av terrenget.
   land(x, z, v, ore, gravel) {
     if (Math.hypot(x - DEPOT.x, z - DEPOT.z) < DEPOT.r) {
-      const pay = saleValue({ v, ore, gravel }); progress.money += pay; world.stats.earned += pay; world.stats.ore += ore; sale += pay; saleIdle = 0;
+      const pay = saleValue({ v, ore, gravel }); progress.earn(pay); world.stats.earned += pay; world.stats.ore += ore; world.stats.sold += v; sale += pay; saleIdle = 0;
     } else { const i = terrain.index(x, z); if (!terrain.locked(i)) terrain.add(i, v / (CELL * CELL), ore / v, gravel / v); }
   },
 };
 const debris = new Debris(world, tex.soil), dust = new Dust(scene), trails = world.marks = new Marks(scene, terrain);
-nature.onFell = () => { progress.money += TIMBER; };
+nature.onFell = () => { progress.earn(TIMBER); };
 nature.onLand = t => { feel.hit(.5 * Math.min(1, 40 / (10 + Math.hypot(t.x - active.x, t.z - active.z)))); for (let k = 0; k < 6; k++) dust.puff(t.x + Math.sin(t.dir) * k * 1.5 * t.size, t.y + .5, t.z + Math.cos(t.dir) * k * 1.5 * t.size, 2); };
 
 world.excavator = new Excavator(world, POCKET.x - 8, POCKET.z + 4, 2);
@@ -75,11 +76,14 @@ function applyUpgrades() {
   world.truck.fmaxAll = 105e3 * progress.value('engine') / 100; world.truck.vtop = 9.5 * (1 + progress.level.engine * .12);
   world.dozer.bladeW = progress.value('blade');
   if (progress.level.roller && !world.roller) { world.roller = new Roller(world, -58, 60, 2.4); world.machines.push(world.roller); drawFleet(); }
+  world.excavator.hyd = progress.value('hydraulics') / 100;
+  for (const m of world.machines) { const full = m.fuel >= m.tank - .5; m.tank = progress.value('tank') * (m === world.truck ? 1.4 : 1); if (full) m.fuel = m.tank; }
 }
 
 /* ---------- Styring ---------- */
 const keys = new Set(), mouse = { x: 0, y: 0, left: false, right: false, seen: false };
-const cam = { yaw: 2.6, pitch: .5, dist: 19, pos: new THREE.Vector3(), look: new THREE.Vector3(), touched: 9 };
+const cam = { yaw: 2.6, pitch: .5, dist: 19, pos: new THREE.Vector3(), look: new THREE.Vector3(), touched: 9, cab: false, cyaw: 0, cpitch: 0 };
+let paused = false;
 const down = (...k) => k.some(c => keys.has(c));
 function select(i) {
   const m = world.machines[i]; if (!m || m === active) return;
@@ -87,13 +91,17 @@ function select(i) {
 }
 addEventListener('keydown', e => {
   if (document.body.classList.contains('intro') || e.metaKey || e.ctrlKey) return;
+  if (e.code === 'Escape') { if (e.repeat) return; if (!$('#shop').hidden || !$('#jobs').hidden) { toggleShop(false); toggleJobs(false); } else togglePause(); return; }
+  if (paused) return;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
   if (/^Digit[1-4]$/.test(e.code)) select(+e.code[5] - 1);
   if (e.code === 'Tab') select((world.machines.indexOf(active) + 1) % world.machines.length);
   if (e.code === 'KeyB') toggleShop();
-  if (e.code === 'Escape') toggleShop(false);
+  if (e.code === 'KeyO') toggleJobs();
+  if (e.code === 'KeyT') refuel();
+  if (e.code === 'KeyX') { cam.cab = !cam.cab; cam.cyaw = cam.cpitch = 0; cam.touched = 9; world.say(cam.cab ? 'Førerhus. X bytter tilbake.' : 'Utvendig kamera.'); }
   if (e.code === 'KeyM') world.say(sound.toggle() ? 'Lyden er av.' : 'Lyden er på.');
   if (e.code === 'KeyG' && active === world.dozer) { world.dozer.toggleGrade(); world.say(world.dozer.grade ? 'Autonivå på. Q og E endrer stigningen.' : 'Autonivå av.'); }
   if (e.code === 'KeyF') fillGravel();
@@ -109,8 +117,9 @@ canvas.addEventListener('pointerdown', e => {
 });
 addEventListener('pointerup', e => { if (e.button === 0) mouse.left = false; else mouse.right = false; });
 canvas.addEventListener('pointermove', e => {
-  mouse.x = e.clientX; mouse.y = e.clientY; mouse.seen = true;
-  if (mouse.right || (mouse.left && active !== world.excavator)) { cam.yaw -= e.movementX * .005; cam.pitch = clamp(cam.pitch + e.movementY * .004, .08, 1.35); cam.touched = 0; }
+  mouse.x = e.clientX; mouse.y = e.clientY; mouse.seen = true; pad.on = false;
+  if (cam.cab) { if (mouse.right || (mouse.left && active !== world.excavator)) { cam.cyaw = clamp(cam.cyaw - e.movementX * .004, -2.4, 2.4); cam.cpitch = clamp(cam.cpitch - e.movementY * .003, -.7, .5); } }
+  else if (mouse.right || (mouse.left && active !== world.excavator)) { cam.yaw -= e.movementX * .005; cam.pitch = clamp(cam.pitch + e.movementY * .004, .08, 1.35); cam.touched = 0; }
 });
 canvas.addEventListener('wheel', e => {
   e.preventDefault(); cam.dist = clamp(cam.dist * Math.exp(e.deltaY * .0012), 8, 60);
@@ -128,11 +137,40 @@ function findAim() {
   return aim.set(o.x + d.x * 40, 0, o.z + d.z * 40);
 }
 const IDLE = { thr: 0, steer: 0, lift: 0, active: false };
+// Håndkontroll: venstre spak kjører og styrer, avtrekkerne er gass og revers, høyre spak sikter gravearmen eller dreier kameraet.
+const pad = { prev: [], aim: [0, 6.5], on: false, v: new THREE.Vector3() };
+function readPad() {
+  const p = navigator.getGamepads?.()[0]; if (!p?.connected) return null;
+  const dz = v => Math.abs(v ?? 0) < .16 ? 0 : v, b = p.buttons.map(x => x.value), prev = pad.prev; pad.prev = b;
+  return { lx: dz(p.axes[0]), ly: dz(p.axes[1]), rx: dz(p.axes[2]), ry: dz(p.axes[3]), b, hit: i => b[i] > .5 && !(prev[i] > .5) };
+}
 function readInput() {
-  return {
-    active: true, dig: mouse.left, dump: down('Space'), aim: mouse.seen ? findAim() : null,
-    thr: down('KeyW') - down('KeyS'), steer: down('KeyA') - down('KeyD'), lift: down('KeyE') - down('KeyQ'), angle: down('KeyZ') - down('KeyC'),
-  };
+  const k = { active: true, dig: mouse.left, dump: down('Space'), aim: mouse.seen ? findAim() : null,
+    thr: down('KeyW') - down('KeyS'), steer: down('KeyA') - down('KeyD'), lift: down('KeyE') - down('KeyQ'), angle: down('KeyZ') - down('KeyC') };
+  const g = readPad(); if (!g) return k;
+  const B = i => g.b[i] ?? 0;
+  k.thr = clamp(k.thr + (B(7) || B(6) ? B(7) - B(6) : -g.ly), -1, 1); k.steer = clamp(k.steer - g.lx, -1, 1);
+  k.lift = clamp(k.lift + B(5) - B(4), -1, 1); k.angle = clamp(k.angle + B(14) - B(15), -1, 1);
+  k.dig ||= B(0) > .5; k.dump ||= B(1) > .5;
+  if (g.hit(3)) select((world.machines.indexOf(active) + 1) % world.machines.length);
+  if (g.hit(2)) dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV' }));
+  if (g.hit(8)) dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyX' }));
+  if (g.hit(9)) togglePause(true);
+  if (active === world.excavator) {
+    if (g.rx || g.ry) { pad.on = true; pad.aim[0] = clamp(pad.aim[0] - g.rx * .1, -9.4, 9.4); pad.aim[1] = clamp(pad.aim[1] - g.ry * .1, -9.4, 9.4); }
+    if (pad.on) { const [x, z] = active.at(pad.aim[0], pad.aim[1]); k.aim = pad.v.set(x, 0, z); }
+  } else if (cam.cab) { cam.cyaw = clamp(cam.cyaw - g.rx * .04, -2.4, 2.4); cam.cpitch = clamp(cam.cpitch - g.ry * .025, -.7, .5); }
+  else if (g.rx || g.ry) { cam.yaw -= g.rx * .04; cam.pitch = clamp(cam.pitch + g.ry * .025, .08, 1.35); cam.touched = 0; }
+  return k;
+}
+// Diesel: halv pris ved mottaket, ellers kommer tankbilen dit maskinen står.
+function refuel() {
+  const m = active, need = m.tank - m.fuel, near = Math.hypot(m.x - SHED.x, m.z - SHED.z) < SHED.r + 14, price = near ? FUEL.depot : FUEL.tanker;
+  if (need < 1) return world.say('Tanken er full.');
+  const l = Math.min(need, Math.floor(progress.money / price));
+  if (l < 1) return world.say('Du har ikke råd til diesel.');
+  progress.money -= Math.round(l * price); m.fuel += l; dirtySave = true;
+  world.say(near ? `Fylte ${Math.round(l)} l diesel for ${kr(l * price)}.` : `Tankbilen kom med ${Math.round(l)} l for ${kr(l * price)}. Ved mottaket koster det halvparten.`);
 }
 function fillGravel() {
   const t = world.truck, room = t.cap - t.bed.volume - t.gravelQueue, cost = Math.round(room * 120);
@@ -162,7 +200,7 @@ const feel = {
   },
   // Legges på kameraet etter at det har funnet plassen sin, så selve kamerabanen ikke forstyrres.
   shake() {
-    const a = this.trauma * this.trauma * .32 + this.rumble * .022;
+    const a = settings.shake ? this.trauma * this.trauma * .32 + this.rumble * .022 : 0;
     camera.position.x += a * Math.sin(time * 47); camera.position.y += a * Math.sin(time * 61 + 1); camera.rotation.z += a * .03 * Math.sin(time * 53 + 2);
     const fov = 55 + 6 * clamp(Math.abs(active.speed) / 9, 0, 1);
     if (Math.abs(fov - camera.fov) > .02) { camera.fov += (fov - camera.fov) * .08; camera.updateProjectionMatrix(); }
@@ -171,7 +209,15 @@ const feel = {
 
 /* ---------- Kamera ---------- */
 const tmp = new THREE.Vector3(), camHome = new THREE.Vector3();
+const qCab = new THREE.Quaternion(), eCab = new THREE.Euler();
 function moveCamera(dt, snap) {
+  // Førerhus: kameraet sitter i hytta og følger den, også når gravemaskinen svinger overvogna.
+  if (cam.cab && active.cabin) {
+    const c = active.cabin; c.obj.updateWorldMatrix(true, false);
+    camera.position.copy(c.obj.localToWorld(tmp.set(...c.pos)));
+    c.obj.getWorldQuaternion(camera.quaternion).multiply(qCab.setFromEuler(eCab.set(cam.cpitch, Math.PI + cam.cyaw, 0, 'YXZ')));
+    cam.look.set(active.x, active.y + 2.2, active.z); return;
+  }
   if (down('ArrowLeft')) { cam.yaw += dt * 1.8; cam.touched = 0; } if (down('ArrowRight')) { cam.yaw -= dt * 1.8; cam.touched = 0; }
   if (down('ArrowUp')) cam.pitch = clamp(cam.pitch + dt, .08, 1.35); if (down('ArrowDown')) cam.pitch = clamp(cam.pitch - dt, .08, 1.35);
   cam.touched += dt;
@@ -201,11 +247,21 @@ const HELP = {
   dozer: [['W A S D', 'kjør'], ['Q E', 'skjær ned og opp'], ['Z C', 'vinkle skjæret'], ['G', 'autonivå']],
   roller: [['W A S D', 'kjør og pakk veien']],
 };
-const COMMON = [['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd']];
+const COMMON = [['X', 'førerhus'], ['T', 'fyll diesel'], ['O', 'kontrakter'], ['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd'], ['Esc', 'pause']];
 function drawKeys() { $('#keys').innerHTML = [...HELP[active.key], ['V', `fart: ${GEARS[active.gear][0].toLowerCase()}`], ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; '); }
 const text = (s, v) => { const e = $(s); if (e.textContent !== v) e.textContent = v; };
 function drawHud() {
   text('#money', kr(progress.money));
+  text('#rank b', RANKS[progress.rank].name); $('#rank i').style.width = progress.toNext * 100 + '%';
+  const j = progress.job; $('#job').hidden = !j;
+  if (j) {
+    const v = Math.min(j.n, jobDone(j, world));
+    text('#job b', jobText(j)); $('#job i').style.width = v / j.n * 100 + '%'; $('#job').classList.toggle('late', j.left < 30);
+    text('#job small', `${j.kind === 'trees' ? Math.round(v) : m3(v)} av ${j.n} ${jobUnit(j)}. ${clock(j.left)} igjen. Betaler ${kr(j.pay)}`);
+  }
+  const fuel = active.fuel / active.tank;
+  text('#speed', `${Math.round(Math.abs(active.speed) * 3.6)} km/t`); text('#gearTxt', GEARS[active.gear][0]); text('#fuelTxt', `Diesel ${Math.round(active.fuel)} l`);
+  $('#fuel i').style.width = fuel * 100 + '%'; $('#fuel').classList.toggle('low', fuel < .15);
   const m = progress.mission(), bar = $('#mission .bar i');
   if (m) {
     const v = Math.min(m.goal, m.get(world));
@@ -223,11 +279,47 @@ function drawShop() {
   $('#shop ul').innerHTML = UPGRADES.map(u => {
     const l = progress.level[u.id], cost = u.cost[l], now = u.unit ? `${u.levels[l]} ${u.unit}` : l ? 'Kjøpt' : 'Ikke kjøpt';
     return `<li><div><b>${u.name}</b><small>${cost && u.unit ? `${now} til ${u.levels[l + 1]} ${u.unit}` : now}</small></div>` +
-      (cost ? `<button data-id="${u.id}" ${cost > progress.money ? 'disabled' : ''}>${kr(cost)}</button>` : '<small>Fullt utbygd</small>') + '</li>';
+      (!cost ? '<small>Fullt utbygd</small>' : progress.locked(u.id) ? `<small class="lock">${kr(cost)}<br>Krever ${RANKS[u.rank[l]].name.toLowerCase()}</small>` : `<button data-id="${u.id}" ${cost > progress.money ? 'disabled' : ''}>${kr(cost)}</button>`) + '</li>';
   }).join('');
 }
 function toggleShop(on = $('#shop').hidden) { $('#shop').hidden = !on; if (on) drawShop(); else canvas.focus(); }
 $('#shopBtn').onclick = () => toggleShop(); $('#shopClose').onclick = () => toggleShop(false);
+/* Kontrakter */
+function drawJobs() {
+  const j = progress.job, s = progress.streak;
+  text('#streak', s ? `${s} på rad gir ${s * 10} % ekstra på neste. En tapt frist nullstiller rekka.` : 'Hver kontrakt du rekker på rad gir 10 % ekstra, opptil 50 %. Rask levering gir også bonus.');
+  const html = j ? `<li><div><b>${jobText(j)}</b><small>Pågår. Du kan ta en ny når denne er ferdig.</small></div></li>`
+    : progress.offers.map((o, i) => `<li><div><b>${jobText(o)}</b><small>Frist ${clock(o.sec)}. Betaler ${kr(o.pay)}</small></div><button data-i="${i}">Ta jobben</button></li>`).join('');
+  if ($('#jobs ul').innerHTML !== html) $('#jobs ul').innerHTML = html;
+}
+function toggleJobs(on = $('#jobs').hidden) { $('#jobs').hidden = !on; if (on) drawJobs(); else canvas.focus(); }
+$('#jobsBtn').onclick = () => toggleJobs(); $('#jobsClose').onclick = () => toggleJobs(false);
+$('#jobs ul').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !progress.accept(+b.dataset.i, world)) return;
+  toggleJobs(false); dirtySave = true; world.say('Kontrakten er din. Klokka går!');
+});
+/* Pause og innstillinger */
+const settings = { vol: .5, gfx: 'high', shake: true };
+try { Object.assign(settings, JSON.parse(localStorage.getItem('blaafjell-innstillinger') || '{}')); } catch {}
+let usePost = true, detailCap = 1.5;
+function applySettings(save) {
+  sound.setVolume(settings.vol); usePost = settings.gfx !== 'low'; detailCap = { high: 1.5, mid: 1, low: .8 }[settings.gfx] ?? 1.5;
+  detail = Math.min(devicePixelRatio, detailCap); renderer.setPixelRatio(detail); resize();
+  if (save) try { localStorage.setItem('blaafjell-innstillinger', JSON.stringify(settings)); } catch {}
+}
+function togglePause(on = !paused) {
+  if (!playing) return;
+  paused = on; $('#pause').hidden = !on; keys.clear(); mouse.left = mouse.right = false;
+  if (on) { store(); sound.ctx?.suspend(); $('#resume').focus(); } else { sound.ctx?.resume(); last = 0; canvas.focus(); }
+}
+$('#resume').onclick = () => togglePause(false);
+$('#optVol').value = settings.vol; $('#optGfx').value = settings.gfx; $('#optShake').checked = settings.shake;
+$('#optVol').oninput = e => { settings.vol = +e.target.value; applySettings(true); };
+$('#optGfx').onchange = e => { settings.gfx = e.target.value; applySettings(true); };
+$('#optShake').onchange = e => { settings.shake = e.target.checked; applySettings(true); };
+$('#restart').onclick = async e => { if (e.target.dataset.sure) { await clearGame(); location.reload(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Slett alt og begynn på nytt?'; } };
+$('#allKeys').innerHTML = [['W A S D', 'kjør'], ['Mus', 'sikt og grav'], ['Mellomrom', 'tøm eller tipp'], ['Q E', 'skjær'], ['Z C', 'vinkle skjær'], ['G', 'autonivå'], ['F', 'grus'], ['V', 'fart'], ['1–4 Tab', 'bytt maskin'], ['B', 'verksted'],
+  ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; ') + '<br>Håndkontroll: venstre spak kjører, avtrekkerne er gass og revers, høyre spak sikter eller dreier kameraet. A graver, B tømmer, Y bytter maskin, X bytter fart.';
 $('#shop ul').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !progress.buy(b.dataset.id)) return;
   applyUpgrades(); drawShop(); sound.chime(); world.say(b.dataset.id === 'roller' ? 'Valsen står klar nede ved mottaket.' : 'Montert og klar.');
@@ -272,11 +364,13 @@ function drawMap() {
 /* ---------- Lagring ---------- */
 function snapshot() {
   return { version: 2, terrain: terrain.save(), nature: nature.save(), stats: { ...world.stats }, machines: world.machines.map(m => m.save()),
-    progress: { money: progress.money, step: progress.step, plotDone: progress.plotDone, level: { ...progress.level } } };
+    progress: { money: progress.money, step: progress.step, plotDone: progress.plotDone, level: { ...progress.level }, xp: progress.xp, rank: progress.rank, streak: progress.streak, job: progress.job && { ...progress.job }, offers: progress.offers.map(o => ({ ...o })) } };
 }
 const store = () => { if (dirtySave) { dirtySave = false; return saveGame(snapshot()); } };
 function restore(o) {
-  Object.assign(progress, o.progress); Object.assign(world.stats, o.stats); applyUpgrades();
+  const levels = progress.level; Object.assign(progress, o.progress); progress.level = { ...levels, ...o.progress.level }; Object.assign(world.stats, o.stats);
+  if (o.progress.xp == null) progress.earn(0, (o.stats.earned || 0) / 100);   // eldre lagring: firmanivået regnes ut fra det som er tjent
+  applyUpgrades();
   terrain.load(o.terrain); nature.load(o.nature); land.update((i, h) => nature.cellChanged(i, h)); nature.drawCrystals();
   o.machines.forEach((m, i) => world.machines[i]?.restore(m));
 }
@@ -292,14 +386,21 @@ function step(dt) {
   terrain.relax(); nature.update(dt); land.update((i, h) => nature.cellChanged(i, h));
   saleIdle += dt;
   if (sale > 1 && saleIdle > .4) { world.say(`Solgt for ${kr(sale)}`); sound.chime(); sale = 0; }
+  const deal = progress.tick(dt, world);
+  if (deal?.done) { world.say(`Kontrakt fullført, +${kr(deal.pay)}` + (progress.streak > 1 ? `. ${progress.streak} på rad!` : '')); sound.chime(); }
+  if (deal?.failed) world.say('Fristen gikk ut. Kontrakten er tapt.');
+  const tankState = active.fuel <= 0 ? 2 : active.fuel < active.tank * .15 ? 1 : 0;
+  if (tankState > (active.tankSaid ?? 0)) world.say(tankState === 2 ? 'Tom tank! Maskinen kryper. Trykk T for diesel.' : 'Lite diesel. Trykk T for å fylle.');
+  active.tankSaid = tankState;
   const done = progress.check(world);
   if (done) { world.say(`${done.title}: fullført, +${kr(done.pay)}`); sound.chime(); }
+  for (const n of progress.news.splice(0)) { world.say(n); sound.chime(); }
   if (said.left > 0 && (said.left -= dt) <= 0) $('#msg').classList.remove('on');
   feel.update(dt);
   if ((slow += dt) > .7) {
-    slow = 0; drawMap(); nature.drawCrystals(); if (!$('#shop').hidden) drawShop();
+    slow = 0; drawMap(); nature.drawCrystals(); if (!$('#shop').hidden) drawShop(); if (!$('#jobs').hidden) drawJobs();
     plotNow = plotShare(terrain, site.level);
-    if (!progress.plotDone && plotNow >= .92) { progress.plotDone = true; progress.money += PLOT_PAY; world.say(`Hustomten er godkjent, +${kr(PLOT_PAY)}`); sound.chime(); }
+    if (!progress.plotDone && plotNow >= .92) { progress.plotDone = true; progress.earn(PLOT_PAY); world.say(`Hustomten er godkjent, +${kr(PLOT_PAY)}`); sound.chime(); }
   }
   dirtySave = true;
   if ((saveIn -= dt) < 0) { saveIn = 15; store(); }
@@ -313,7 +414,7 @@ function adapt(ms) {
   if (ms > 250) return;                             // fanen var skjult
   frames++; spent += ms;
   if (frames < 60) return;
-  if (spent / frames > 24 && detail > .75) { detail = Math.max(.75, detail * .8); renderer.setPixelRatio(detail); resize(); }
+  if (spent / frames > 24 && detail > .6) { detail = Math.max(.75, detail * .8); renderer.setPixelRatio(detail); resize(); }
   frames = spent = 0;
 }
 let last = 0, playing = false;
@@ -321,6 +422,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (last) adapt(now - last);
   const dt = Math.min(.05, (now - last) / 1000 || .016); last = now; time += dt;
+  if (paused) { if (readPad()?.hit(9)) togglePause(false); render(); return; }
   if (playing) { step(dt); moveCamera(dt); camHome.copy(camera.position); feel.shake(); drawHud(); drawMarks(); render(); camera.position.copy(camHome); return; } else introCamera(time);
   render();
 }
@@ -331,11 +433,11 @@ function render() {
   sun.position.copy(sun.target.position).addScaledVector(sunDir, 130);
   nature.focus.value = playing ? camera.position.distanceTo(cam.look) : 0; renderer.getDrawingBufferSize(nature.screen.value);
   renderer.shadowMap.needsUpdate = tick++ % 2 === 0;
-  if (post) post.render(); else renderer.render(scene, camera);
+  if (post && usePost) post.render(); else renderer.render(scene, camera);
 }
 
 for (let k = 0; k < 60; k++) for (const m of world.machines) m.step(1 / 60, IDLE);
-applyUpgrades(); drawFleet(); drawKeys();
+applyUpgrades(); applySettings(); drawFleet(); drawKeys();
 const saved = await loadGame();
 if (saved) { restore(saved); drawKeys(); }
 const play = $('#play'), fresh = $('#fresh');

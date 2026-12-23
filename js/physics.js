@@ -85,7 +85,8 @@ export function stepVehicle(v, h, t) {
     // Grepet brukes først til drift og brems. Det som er igjen holder imot sidelengs, så spinnende hjul sklir lett ut.
     const maxF = lim * w.muF;
     if (Math.abs(jf) > maxF) { jf = Math.sign(jf) * maxF; w.slipping = true; }
-    const maxL = lim * w.muL * Math.max(.45, Math.sqrt(1 - (jf / maxF) ** 2));
+    // Belter har kammer og dekk har grove knaster, så det meste av sidegrepet er igjen også når maskinen drar for fullt.
+    const maxL = lim * w.muL * Math.max(w.servo ? .85 : .7, Math.sqrt(1 - (jf / maxF) ** 2));
     jl = clamp(jl, -maxL, maxL);
     B.impulse(f, jf - w.jf, w.P); B.impulse(s, jl - w.jl, w.P);
     w.jf = jf; w.jl = jl;

@@ -1,13 +1,14 @@
 // All lyd lages direkte i WebAudio, uten lydfiler: motor, hydraulikk, graving, belter, dekk, ryggealarm og dunk.
 const BASE = { excavator: 26, truck: 31, dozer: 23, roller: 28 };   // motorens grunntone i Hz på tomgang
 export class Sound {
-  constructor() { this.muted = false; this.rpm = 0; this.beepT = 0; }
+  constructor() { this.muted = false; this.vol = .5; this.rpm = 0; this.beepT = 0; }
+  setVolume(v) { this.vol = v; if (this.out) this.out.gain.value = this.muted ? 0 : v; }
   start() {
     if (this.ctx) return;
     const C = window.AudioContext || window.webkitAudioContext;
     if (!C) return;
     const c = this.ctx = new C();
-    this.out = c.createGain(); this.out.gain.value = this.muted ? 0 : .5;
+    this.out = c.createGain(); this.out.gain.value = this.muted ? 0 : this.vol;
     const comp = c.createDynamicsCompressor(); this.out.connect(comp).connect(c.destination);
     const buf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -75,5 +76,5 @@ export class Sound {
       o.connect(g).connect(this.out); o.start(t); o.stop(t + .55);
     });
   }
-  toggle() { this.muted = !this.muted; if (this.out) this.out.gain.value = this.muted ? 0 : .5; return this.muted; }
+  toggle() { this.muted = !this.muted; if (this.out) this.out.gain.value = this.muted ? 0 : this.vol; return this.muted; }
 }

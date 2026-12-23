@@ -65,6 +65,18 @@ Kjente svakheter:
 - Berøringsstyring og gravemaskinens arm er ikke prøvd på nytt etter ombyggingen utover lasting fra malmlomma.
 - Gamle lagringer fra første versjon blir forkastet (lagringsformatet er versjon 2).
 
+## Femte runde: progresjon og ramme
+
+- **Firmanivå:** 1 poeng per 100 kr tjent, seks nivåer med bonus. Oppgraderinger i verkstedet er låst bak nivåene (`rank` i `UPGRADES`).
+- **Kontrakter (O):** tre tilbud om gangen med frist. Rask levering og flere på rad gir ekstra betalt. Logikken ligger i `js/progress.js`.
+- **Diesel (T):** maskinene bruker diesel når de kjøres. Halv pris ved mottaket, ellers kommer tankbilen. Tom tank gir krypefart.
+- **Nye oppgraderinger:** større dieseltank og raskere hydraulikk.
+- **Pause (Esc):** lydstyrke, grafikknivå og kamerarystelser, lagret i localStorage.
+- **Førerhus (X)** og **håndkontroll** (Gamepad API). Håndkontrollen er ikke prøvd med en ekte kontroll.
+- **Sidegrep:** belter og dekk holder nå mot sideskliing også under full kraft.
+
+Ikke gjort ennå: dag, natt og vær, flere maskiner, større kart, lokale kopier av teksturer og biblioteker, og ekte maskinmodeller.
+
 ## Avtalt videre
 
 Brukeren ville først ha fysikk og helhet på plass. Nye ting (flere maskiner, innhold osv.) legges til etterpå.

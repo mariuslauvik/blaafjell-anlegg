@@ -161,7 +161,7 @@ export const GEARS = [['Treg', .35], ['Middels', .65], ['Rask', 1]];
 class Machine {
   // o: mass (kg), box (bredde, høyde, lengde), comH (tyngdepunktets høyde), clear (bakkeklaring), top (takhøyde)
   constructor(world, o) {
-    Object.assign(this, { w: world, comH: o.comH, baseMass: o.mass, wheels: [], hull: [], balls: [], load: newMix(), steer: 0, dist: 0, slip: 0, effort: 0, ram: .12, gear: 2,
+    Object.assign(this, { w: world, comH: o.comH, baseMass: o.mass, wheels: [], hull: [], balls: [], load: newMix(), steer: 0, dist: 0, slip: 0, effort: 0, ram: .12, gear: 2, fuel: 100, tank: 100,
       hullK: 49 * o.mass, hullC: 7 * o.mass, nearTrees: [], nearRocks: [], px: 0, pz: 0 });
     this.body = new Body(o.mass, ...o.box);
     this.root = new THREE.Group(); world.scene.add(this.root);
@@ -175,7 +175,7 @@ class Machine {
   get yaw() { const f = this.fwd; return Math.atan2(f.x, f.z); }
   get speed() { return this.body.vel.dot(this.fwd); }
   get slope() { const f = this.fwd; return f.y / Math.hypot(f.x, f.z); }
-  get pace() { return GEARS[this.gear][1]; }
+  get pace() { return GEARS[this.gear][1] * (this.fuel > 0 ? 1 : .3); }   // tom tank: maskinen kryper på reserven
   // o: n (antall hjul), freq og zeta (fjæring), rest (fjærvei), fmax (N), vmax (m/s), muF/muL (grep langs og på tvers)
   addWheel(x, z, r, o) {
     const share = this.baseMass / o.n, k = share * (2 * Math.PI * o.freq) ** 2, sag = share * GRAV / k;
@@ -194,10 +194,10 @@ class Machine {
     // Ved rygging snus svingen, så A og D flytter maskinen samme vei på skjermen som når den kjører framover (som en bil).
     const steer = inp.thr < -.1 ? -inp.steer : inp.steer;
     // Under kjøring stopper det indre beltet helt, slik en doser svinger med brems på den ene siden. Stående går beltene hver sin vei.
-    // Beltene må skli sidelengs for å dreie, så sidegrepet slippes mens det svinges. Ellers låser maskinen seg i sidehelling og under last.
+    // Beltene må skli sidelengs for å dreie, så sidegrepet slippes bare mens det svinges. Ellers står de fast sidelengs.
     for (const w of this.wheels) {
       w.thr = clamp(inp.thr - w.side * steer * (Math.abs(inp.thr) > .1 ? mix : .5), -1, 1) * ease * this.pace;
-      w.muL = (w.muL0 ??= w.muL) * (inp.steer ? .5 : 1);
+      w.muL = inp.steer ? Math.min(w.muL0 ??= w.muL, .4) : (w.muL0 ??= w.muL);
     }
   }
   // Setter maskinen rett ned på bakken, i ro.
@@ -216,6 +216,7 @@ class Machine {
     this.nearTrees = nat.trees.filter(t => Math.abs(t.x - x) < 16 && Math.abs(t.z - z) < 16);
     this.nearRocks = nat.rocks.filter(r => Math.abs(r.x - x) < 8 && Math.abs(r.z - z) < 8);
     this.control(dt, inp);
+    if (inp.active) this.fuel = Math.max(0, this.fuel - dt * (.012 + .16 * this.effort + (this.work > .001 ? .06 : 0)));   // liter diesel
     const n = Math.max(1, Math.round(dt / H)), h = dt / n;
     for (let k = 0; k < n; k++) { stepVehicle(this, h, this.w.t); this.forces?.(h); this.collide(h); }
     // Kartkanten og dypt vann stopper maskinen.
@@ -283,18 +284,18 @@ class Machine {
     return f > strength;
   }
   after() {}
-  save() { return { p: this.body.pos.toArray(), q: this.body.quat.toArray(), load: { ...this.load }, gear: this.gear }; }
+  save() { return { p: this.body.pos.toArray(), q: this.body.quat.toArray(), load: { ...this.load }, gear: this.gear, fuel: this.fuel }; }
   restore(o) {
     const b = this.body; b.pos.fromArray(o.p); b.quat.fromArray(o.q).normalize(); b.inv.copy(b.quat).invert(); b.vel.set(0, 0, 0); b.ang.set(0, 0, 0);
-    Object.assign(this.load, o.load); this.gear = o.gear ?? 2; this.px = b.pos.x; this.pz = b.pos.z; this.pose();
+    Object.assign(this.load, o.load); this.gear = o.gear ?? 2; this.fuel = o.fuel ?? this.tank; this.px = b.pos.x; this.pz = b.pos.z; this.pose();
   }
 }
 
 export class Excavator extends Machine {
   constructor(w, x, z, yaw) {
     super(w, { mass: 21000, box: [2.9, 2.6, 4.6], comH: 1.1, clear: .5, top: 3.3 });
-    Object.assign(this, { name: 'Gravemaskin', key: 'excavator', ram: 3, cap: 1.8, phase: 0, digging: false, tip: null, open: 0, swing: 0, work: 0, tipVel: new THREE.Vector3() });
-    this.addTracks(1.25, [-1.65, -.55, .55, 1.65], { freq: 3.5, zeta: .8, rest: .22, fmax: 37e3, vmax: 3, muF: 1.15, muL: .7 });
+    Object.assign(this, { name: 'Gravemaskin', key: 'excavator', ram: 3, cap: 1.8, hyd: 1, phase: 0, digging: false, tip: null, open: 0, swing: 0, work: 0, tipVel: new THREE.Vector3() });
+    this.addTracks(1.25, [-1.65, -.55, .55, 1.65], { freq: 3.5, zeta: .8, rest: .22, fmax: 37e3, vmax: 3, muF: 1.15, muL: 1.4 });
     this.ball(0, 1.4, 1, 1.7); this.ball(0, 1.4, -1.3, 1.7);
     const r = this.model;
     this.rollTracks = [track(r, 1.25, 4.6, .46, .62), track(r, -1.25, 4.6, .46, .62)];
@@ -313,6 +314,7 @@ export class Excavator extends Machine {
     beacon(h, .83, 2.2, -.05); box(h, STRIPE, 2.2, .2, .08, 0, .5, -3.1);
     for (const s of [-1, 1]) { decal(h, 'BLÅFJELL 210', 1.7, .42, s, s * 1.35, .85, -1.65); box(h, RED, .2, .1, .05, s * 1.05, .95, -3.1); }
     for (const z of [-2.3, -1.9, -1.5]) box(h, DARK, .5, .03, .12, -.75, 1.48, z);
+    this.cabin = { obj: h, pos: [.83, 1.72, .45] };
     const b = this.boom = new THREE.Group(); b.position.set(-.05, .55, .95); h.add(b);
     prof(b, YEL, [[-.15, -.22], [1.9, .62], [5.45, -.16], [5.6, .1], [5.45, .24], [2.3, 1.2], [1.6, 1.15], [-.2, .2]], .42);
     for (const s of [-1, 1]) this.rod(b, .3 * s, [.5, -.55], [2.1, .55]);
@@ -348,7 +350,7 @@ export class Excavator extends Machine {
     const dx = gx - this.x, dz = gz - this.z, d = Math.hypot(dx, dz) || 1, full = this.load.v >= this.cap * .985, over = truck.holds(gx, gz);
     this.digging = !!(inp.active && inp.dig && !full && !over);
     // Ett grav er en bue: ned i bakken, inn mot maskinen og opp igjen.
-    this.phase = this.digging ? (this.phase + dt / 1.7) % 1 : 0;
+    this.phase = this.digging ? (this.phase + dt / 1.7 * this.hyd) % 1 : 0;
     const reach = clamp(d - (this.digging ? (this.phase - .25) * 2.2 : 0), 3.6, 9.4);
     gx = this.x + dx / d * reach; gz = this.z + dz / d * reach;
     if (inp.active && !this.digging) this.rest = this.local(gx, gz);
@@ -364,7 +366,7 @@ export class Excavator extends Machine {
       t.each(this.tip.x, this.tip.z, .95 + this.cap * .1, (i, dist) => {
         const room = this.cap - this.load.v; if (room <= 0) return;
         const cut = t.heightAt(i) - this.tip.y - dist * .25;
-        if (cut > 0) t.take(i, Math.min(cut, dt * (2 + this.cap * .5), room / .5625), this.load);
+        if (cut > 0) t.take(i, Math.min(cut, dt * (2 + this.cap * .5) * this.hyd, room / .5625), this.load);
       });
       this.work = this.load.v - before; this.w.stats.dug += this.work;
       if (this.work > .001 && Math.random() < .6) this.w.nature.spray(this.tip.x, this.tip.y + .5, this.tip.z, 2, this.load, 1.1, 2.5);
@@ -402,7 +404,7 @@ export class Truck extends Machine {
   constructor(w, x, z, yaw) {
     super(w, { mass: 13000, box: [2.6, 2.4, 7.6], comH: 1.0, clear: .6, top: 3.1 });
     Object.assign(this, { name: 'Dumper', key: 'truck', cap: 10, tilt: 0, fmaxAll: 105e3, vtop: 9.5, gravelQueue: 0 });
-    const o = { n: 6, freq: 2.4, zeta: .55, rest: .34, fmax: 17500, vmax: 13 }, m = this.model;
+    const o = { n: 6, freq: 2.4, zeta: .55, rest: .34, fmax: 17500, vmax: 13, muL: 1.15 }, m = this.model;
     this.vis = [];
     for (const [z, steers] of [[2.55, true], [-1.35, false], [-2.75, false]]) for (const s of [1, -1]) {
       const wh = this.addWheel(s * 1.12, z, .64, { ...o, steers }); wh.mark = .5; this.vis.push([wh, wheel(m, .64, .5, s * 1.12, .64, z)]);
@@ -414,6 +416,7 @@ export class Truck extends Machine {
     box(m, GLASS, 2.54, .62, .95, 0, 2.62, 2.4); box(m, DARK, 1.7, .55, .06, 0, 1.75, 3.63);
     for (const s of [-1, 1]) { box(m, LAMP, .34, .2, .06, s * 1.0, 1.75, 3.64); box(m, DARK, .62, .08, 1.7, s * 1.12, 1.42, 2.55); box(m, DARK, .08, .3, .2, s * 1.4, 2.6, 3.3); }
     cyl(m, STEEL, .09, 1.7, -1.05, 2.5, 1.6); put(m, new THREE.CylinderGeometry(.32, .32, 1.1, 16).rotateX(Math.PI / 2), STEEL, 1.05, 1.0, .7);
+    this.cabin = { obj: m, pos: [.5, 2.72, 2.7] };
     // Lasteplanet er hengslet bakerst.
     const b = this.bedG = new THREE.Group(); b.position.set(0, 1.42, -3.75); m.add(b);
     box(b, YEL, 2.72, .1, 4.72, 0, -.05, 2.3);
@@ -466,7 +469,7 @@ export class Dozer extends Machine {
   constructor(w, x, z, yaw) {
     super(w, { mass: 17000, box: [2.7, 2.6, 4.4], comH: .9, clear: .5, top: 3 });
     Object.assign(this, { name: 'Bulldoser', key: 'dozer', ram: 3, blade: .5, bladeA: 0, bladeW: 4, cap: 5, grade: null, pushed: 0, bladeF: 0, relief: 0 });
-    this.addTracks(1.15, [-1.6, -.55, .55, 1.6], { freq: 3.5, zeta: .8, rest: .22, fmax: 34e3, vmax: 3.2, muF: 1.9, muL: .95 });   // høye beltekammer: mye grep
+    this.addTracks(1.15, [-1.6, -.55, .55, 1.6], { freq: 3.5, zeta: .8, rest: .22, fmax: 34e3, vmax: 3.2, muF: 1.9, muL: 1.6 });   // høye beltekammer: mye grep
     this.ball(0, 1.4, .6, 1.6); this.ball(0, 1.4, -1.2, 1.6);
     for (const s of [-1.3, 0, 1.3]) this.ball(s, .9, 2.75, .85);
     const r = this.model;
@@ -477,6 +480,7 @@ export class Dozer extends Machine {
     prof(r, GLASS, [[-1.3, 1.95], [-1.3, 2.8], [.05, 2.8], [.2, 1.95]], 1.66, 0, .01); prof(r, GLASS, [[.1, 2.85], [.36, 1.8], [.4, 1.8], [.16, 2.85]], 1.35, 0, .01);
     cyl(r, STEEL, .07, .9, .5, 2.15, 1.1);
     for (const s of [-1, 1]) { box(r, LAMP, .2, .14, .06, s * .55, 3.05, .1); prof(r, STEEL, [[-2.6, 1.1], [-2.0, 1.1], [-2.0, .9], [-2.45, .9], [-2.6, .1], [-2.75, .15]], .14, s * .5, .01); }
+    this.cabin = { obj: r, pos: [0, 2.5, -.4] };
     beacon(r, 0, 3.05, -1.0);
     for (const s of [-1, 1]) decal(r, 'BLÅFJELL D6', 1.5, .34, s, s * .8, 1.45, -.85);
     const b = this.bladeG = new THREE.Group(); r.add(b); b.userData.dirty = true;
@@ -547,7 +551,7 @@ export class Roller extends Machine {
   constructor(w, x, z, yaw) {
     super(w, { mass: 9000, box: [2.3, 2.4, 4.6], comH: 1, clear: .45, top: 2.9 });
     Object.assign(this, { name: 'Vals', key: 'roller' });
-    const o = { n: 4, freq: 3, zeta: .7, rest: .2, fmax: 14e3, vmax: 3.6 }, r = this.model;
+    const o = { n: 4, freq: 3, zeta: .7, rest: .2, fmax: 14e3, vmax: 3.6, muL: 1.3 }, r = this.model;
     this.front = [this.addWheel(.8, 1.8, .78, { ...o, steers: true }), this.addWheel(-.8, 1.8, .78, { ...o, steers: true })];
     this.rear = [1, -1].map(s => [this.addWheel(s * .95, -1.3, .72, o), wheel(r, .72, .5, s * .95, .72, -1.3)]);
     this.ball(0, 1.3, .9, 1.4); this.ball(0, 1.3, -1, 1.4);
@@ -557,6 +561,7 @@ export class Roller extends Machine {
     for (const s of [-1, 1]) box(this.yoke, YEL, .14, .4, 2.1, s * 1.22, .1, -.5);
     prof(r, YEL, [[-2.1, .8], [-2.1, 1.65], [-.4, 1.75], [.6, 1.3], [.6, .8]], 1.7);
     prof(r, YEL, [[-.9, 1.6], [-.9, 2.9], [.5, 2.9], [.6, 1.6]], 1.5); prof(r, GLASS, [[-.75, 1.85], [-.75, 2.75], [.38, 2.75], [.45, 1.85]], 1.56, 0, .01);
+    this.cabin = { obj: r, pos: [0, 2.45, -.1] };
     beacon(r, 0, 3.0, -.2); box(r, STRIPE, 1.5, .18, .08, 0, 1.05, -2.2);
     for (const s of [-1, 1]) decal(r, 'BLÅFJELL V9', .95, .2, s, s * .75, 1.74, -.2);
     this.place(x, z, yaw);
