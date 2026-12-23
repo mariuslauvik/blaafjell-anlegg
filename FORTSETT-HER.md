@@ -112,7 +112,7 @@ Eldre lagringer lastes fortsatt, men passer dårlig til den nye økonomien. Nytt
 
 - **Maskinparken** ligger i `progress.fleet`: hver maskin har nummer (`uid`), modell og eieform (`own`, `lease`, `rent`). Verden bygges fra den med `syncFleet` i `js/main.js`.
 - **Forhandleren (P):** kjøp, leasing og leie av modellene i `MODELS`, og salg for 60 % av prisen ganger tilstanden. Firmaet kan ha flere like maskiner.
-- **Plasser:** fem maskiner, og seks til med maskinhall. Firmaet må alltid ha minst én gravemaskin, én dumper og én bulldoser.
+- **Plasser:** åtte maskiner, og seks til med maskinhall. Firmaet må alltid ha minst én gravemaskin, én dumper og én bulldoser.
 - **Bank** (fane i kontoret): lån på opptil 40 % av verdien på maskinene firmaet eier. Under minus 80 000 kr tar banken den nyeste maskinen.
 - `world.truck`, `world.excavator` og `world.dozer` er nå oppslag som gir maskinen spilleren sitter i, eller den nærmeste av slaget. `world.trucks` gir alle dumperne.
 - Valsen, hjullasteren, veihøvelen, boreriggen og dumperstørrelsene er flyttet fra verkstedet til forhandleren.

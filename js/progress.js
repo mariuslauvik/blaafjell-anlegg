@@ -31,7 +31,7 @@ export const MODELS = [
 ];
 // Satsene i GAME-DESIGN.md gjelder per time spilling. Et døgn i spillet varer tolv minutter, så her er de delt på fem.
 export const DAYS_PER_HOUR = 5;
-export const RATE = { loanCap: .4, loan: .005 / DAYS_PER_HOUR, leaseStart: .08, lease: .012 / DAYS_PER_HOUR, rent: .03 / DAYS_PER_HOUR, resale: .6, bankrupt: -80000, slots: 5, hallSlots: 6 };
+export const RATE = { loanCap: .4, loan: .005 / DAYS_PER_HOUR, leaseStart: .08, lease: .012 / DAYS_PER_HOUR, rent: .03 / DAYS_PER_HOUR, resale: .6, bankrupt: -80000, slots: 8, hallSlots: 6 };   // åtte plasser i maskinparken, og seks til med maskinhall
 const REQUIRED = ['excavator', 'truck', 'dozer'];   // firmaet kan ikke kvitte seg med den siste av disse
 
 /* Firmanivå: 30 nivåer i fem klasser. Poeng kommer av omsetning (1 per 100 kr) og av fullførte jobber. Et nytt nivå gir tilgang, ikke penger. */

@@ -47,7 +47,9 @@ test('lån, leasing, leie og konkursvern henger sammen', () => {
   // Firmaet kan ikke selge sin siste dumper, og ikke fylle maskinparken over plassene.
   assert.ok(p.cantRelease(2));
   const roller = p.acquire('roller', 'own'), drill = p.acquire('drill', 'rent');
-  assert.ok(roller && drill); assert.equal(p.fleet.length, 5); assert.equal(p.acquire('grader', 'own'), null);
+  assert.ok(roller && drill); assert.equal(p.slots, 8);
+  while (p.fleet.length < p.slots) assert.ok(p.acquire('a25', 'lease'));   // fyller resten av plassene med leasede dumpere
+  assert.equal(p.cantAcquire('grader', 'own'), 'Ingen ledig plass i maskinparken'); assert.equal(p.acquire('grader', 'own'), null);
   assert.equal(p.dayFee(drill), Math.round(380000 * RATE.rent));
   // Dypt i minus tar banken den nyeste maskinen firmaet eier, men aldri den siste av de tre nødvendige.
   p.money = -100000; assert.deepEqual(p.newDay(), [roller.uid]);
