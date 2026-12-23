@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="nb">
+<head>
+<meta charset="utf-8">
+<title>Blåfjell anlegg</title>
+<meta name="claude:search" content="Blåfjell anlegg is a 3D construction sandbox game in Norwegian. The player drives an excavator, dump truck, bulldozer and roller, digs and pushes simulated dirt, fells trees and builds a road up a forested mountain to a blue azurite vein. Red soil, green pines and yellow machines by a fjord. Similar to Dirt Town, a terraforming or digging simulator.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="intro">
+<canvas id="view" tabindex="0" aria-label="Spillverden"></canvas>
+<div id="marks" aria-hidden="true"></div>
+
+<main id="start">
+  <h1>Blåfjell anlegg</h1>
+  <p>Det ligger azuritt oppe i fjellet, men ingen vei dit. Du har en gravemaskin, en dumper og en bulldoser.</p>
+  <div class="row"><button id="play" disabled>Laster fjellet …</button><button id="fresh" class="quiet" hidden>Start på nytt</button></div>
+  <p id="touch" hidden>Spillet trenger tastatur og mus. Åpne det på en datamaskin for å kjøre.</p>
+</main>
+
+<div id="hud">
+  <section id="mission" aria-live="polite"><h2></h2><p></p><div class="bar"><i></i></div><small></small></section>
+  <section id="purse"><strong id="money"></strong><button id="shopBtn">Verksted <kbd>B</kbd></button></section>
+  <canvas id="map" width="170" height="170" aria-label="Kart"></canvas>
+  <p id="msg" role="status"></p>
+  <section id="dash">
+    <nav id="fleet" aria-label="Maskiner"></nav>
+    <div id="load"><span></span><div class="bar"><i></i><b></b></div></div>
+    <p id="keys"></p>
+  </section>
+</div>
+<section id="shop" hidden aria-label="Verksted"><header><h2>Verksted</h2><button id="shopClose">Lukk</button></header><ul></ul></section>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"}}</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

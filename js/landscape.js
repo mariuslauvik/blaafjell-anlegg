@@ -1,0 +1,148 @@
+// Tegner bakken, vannet og himmelen.
+import * as THREE from 'three';
+import { N, CELL, HALF, COARSE, landHeight, noise, clamp } from './world.js';
+
+const NOISE = `
+float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}`;
+
+function groundMaterial(tex) {
+  const m = new THREE.MeshStandardMaterial({ roughness: .97, metalness: 0 });
+  m.onBeforeCompile = s => {
+    s.uniforms.tLum = { value: tex.lum }; s.uniforms.tNrm = { value: tex.nrm };
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 splat;attribute vec2 deep;varying vec4 vSplat;varying vec2 vDeep;varying vec3 vP;varying vec3 vN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplat=splat;vDeep=deep;vP=position;vN=normal;');
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D tLum,tNrm;varying vec4 vSplat;varying vec2 vDeep;varying vec3 vP;varying vec3 vN;' + NOISE)
+      .replace('#include <color_fragment>', `
+        vec2 p=vP.xz;float big=vn(p*.045),mid=vn(p*.4+7.);
+        // Samme tekstur i to størrelser, så mønsteret ikke gjentar seg synlig.
+        vec4 l=texture2D(tLum,p*.31)*.62+texture2D(tLum,p*.067+.4)*.38;
+        float lr=texture2D(tLum,vec2(vP.x+vP.z,vP.y*1.4)*.2).b;
+        vec3 dirt=mix(vec3(.30,.115,.05),vec3(.47,.215,.10),big*.6+mid*.4)*(.3+1.4*l.r);
+        dirt*=mix(vec3(1.),vec3(.55,.5,.5),clamp(vDeep.y*.16,0.,.8));
+        vec3 packed=mix(vec3(.40,.25,.16),vec3(.50,.33,.21),big)*(.65+.7*l.r);
+        dirt=mix(dirt,packed,vSplat.w*.8);
+        vec3 stone=mix(vec3(.21,.20,.19),vec3(.30,.29,.27),big)*(.3+1.3*lr);
+        dirt=mix(dirt,stone,vDeep.x);
+        float gravAmt=smoothstep(.15,.6,vSplat.y+(l.r-.5)*.4);
+        dirt=mix(dirt,vec3(.52,.51,.49)*(.25+1.5*l.a),gravAmt);
+        vec3 ore=mix(vec3(.01,.05,.32),vec3(.04,.22,.68),l.a)*(.5+l.r);
+        dirt=mix(dirt,ore,smoothstep(.42,.62,vSplat.z*.75+l.r*.35+(mid-.5)*.2));
+        vec3 grass=mix(vec3(.07,.20,.035),vec3(.19,.34,.07),big)*(.35+1.3*l.g);
+        grass=mix(grass,vec3(.33,.36,.12)*(.5+l.g),smoothstep(.6,.9,vn(p*.11+3.))*.45);
+        float steep=smoothstep(.80,.64,normalize(vN).y);
+        grass=mix(grass,stone,steep*smoothstep(.35,.6,lr+mid*.3));
+        float edge=smoothstep(.40,.56,vSplat.x+(l.r-.5)*.7+(mid-.5)*.3);
+        vec3 col=mix(dirt,grass,edge);
+        col=mix(col,vec3(.50,.43,.31)*(.5+l.r),smoothstep(1.1,.2,vP.y+(mid-.5)*.5));
+        col=mix(col,vec3(.86,.89,.93),smoothstep(66.,84.,vP.y+big*14.)*smoothstep(.5,.72,normalize(vN).y));
+        diffuseColor.rgb=col;`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {vec4 nt=texture2D(tNrm,p*.31)*2.-1.;
+        vec2 bump=mix(mix(nt.rg*1.2,nt.rg*.35,edge),nt.ba*1.4,gravAmt*(1.-edge))*(1.-vSplat.w*.5)*smoothstep(110.,15.,length(vViewPosition));
+        normal=normalize(normal+(viewMatrix*vec4(bump.x,0.,bump.y,0.)).xyz);}`);
+  };
+  return m;
+}
+
+export class Landscape {
+  constructor(scene, terrain, tex) {
+    this.t = terrain;
+    const geo = this.geo = new THREE.BufferGeometry(), count = N * N;
+    const attr = (name, size) => {
+      const a = new THREE.BufferAttribute(new Float32Array(count * size), size).setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute(name, a); return a;
+    };
+    this.attrs = [attr('position', 3), attr('normal', 3), attr('splat', 4), attr('deep', 2)];
+    // Bakken deles i biter som deler data, så det som er utenfor bildet slipper å tegnes.
+    const mat = this.material = groundMaterial(tex), chunk = 40;
+    for (let cz = 0; cz < N - 1; cz += chunk) for (let cx = 0; cx < N - 1; cx += chunk) {
+      const idx = new Uint32Array(chunk * chunk * 6); let k = 0;
+      for (let z = cz; z < cz + chunk; z++) for (let x = cx; x < cx + chunk; x++) {
+        const a = z * N + x;
+        idx.set([a, a + N, a + 1, a + 1, a + N, a + N + 1], k); k += 6;
+      }
+      const g = new THREE.BufferGeometry(); for (const n in geo.attributes) g.setAttribute(n, geo.attributes[n]);
+      g.setIndex(new THREE.BufferAttribute(idx, 1));
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3((cx + chunk / 2) * CELL - HALF, 20, (cz + chunk / 2) * CELL - HALF), 45);
+      const m = new THREE.Mesh(g, mat); m.receiveShadow = m.castShadow = true; scene.add(m);
+    }
+    scene.add(this.outside(), this.water());
+    terrain.dirty = { x0: 0, x1: N - 1, z0: 0, z1: N - 1 };
+    this.update();
+  }
+  // Oppdaterer bare rektangelet som er endret siden sist.
+  update(onCell) {
+    const t = this.t, d = t.dirty;
+    if (d.x1 < 0) return;
+    const x0 = Math.max(0, d.x0 - 1), x1 = Math.min(N - 1, d.x1 + 1), z0 = Math.max(0, d.z0 - 1), z1 = Math.min(N - 1, d.z1 + 1);
+    const [P, Q, S, D] = this.attrs.map(a => a.array);
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+      const i = z * N + x, h = t.heightAt(i);
+      const l = t.heightAt(x ? i - 1 : i), r = t.heightAt(x < N - 1 ? i + 1 : i);
+      const u = t.heightAt(z ? i - N : i), w = t.heightAt(z < N - 1 ? i + N : i);
+      const nx = l - r, nz = u - w, ny = 2 * CELL, len = Math.hypot(nx, ny, nz);
+      P[i * 3] = x * CELL - HALF; P[i * 3 + 1] = h; P[i * 3 + 2] = z * CELL - HALF;
+      Q[i * 3] = nx / len; Q[i * 3 + 1] = ny / len; Q[i * 3 + 2] = nz / len;
+      const lo = clamp(t.loose[i] * 8, 0, 1);
+      S[i * 4] = t.grass[i]; S[i * 4 + 1] = t.gravel[i] * lo; S[i * 4 + 3] = t.pack[i];
+      S[i * 4 + 2] = lo > .3 ? t.ore[i] : t.grass[i] > .5 ? 0 : t.oreHere(i);
+      D[i * 2] = lo < .3 ? clamp((t.rock[i] - t.soil[i]) * 3, 0, 1) : 0;
+      D[i * 2 + 1] = lo > .5 ? 0 : t.first[i] - h;
+      if (onCell) onCell(i, h);
+    }
+    for (const a of this.attrs) {
+      a.addUpdateRange(z0 * N * a.itemSize, (z1 - z0 + 1) * N * a.itemSize); a.needsUpdate = true;
+    }
+    t.clean();
+  }
+  outside() {
+    const size = 2400, seg = size / COARSE, g = new THREE.PlaneGeometry(size, size, seg, seg).rotateX(-Math.PI / 2);
+    const p = g.attributes.position, n = p.count, splat = new Float32Array(n * 4), deep = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      const x = p.getX(i), z = p.getZ(i), inside = Math.max(Math.abs(x), Math.abs(z)) < HALF - 1;
+      p.setY(i, inside ? -40 : landHeight(x, z)); splat[i * 4] = 1;
+    }
+    g.setAttribute('splat', new THREE.BufferAttribute(splat, 4)); g.setAttribute('deep', new THREE.BufferAttribute(deep, 2));
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, this.material); m.receiveShadow = true;
+    return m;
+  }
+  // Vannet får småbølger som speiler himmelen.
+  water() {
+    const mat = new THREE.MeshStandardMaterial({ color: 0x16505f, roughness: .06, metalness: .1, transparent: true, opacity: .9 });
+    this.waterT = { value: 0 };
+    mat.onBeforeCompile = s => {
+      s.uniforms.uT = this.waterT;
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uT;varying vec3 vW;').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {vec2 wv=vec2(sin(vW.x*.9+uT*1.3)+sin(vW.z*1.7-uT)+sin((vW.x+vW.z)*3.1+uT*2.),cos(vW.z*1.1+uT*1.1)+cos(vW.x*2.3+uT*.7)+cos((vW.x-vW.z)*2.7-uT*1.6))*.03;
+        normal=normalize(normal+(viewMatrix*vec4(wv.x,0.,wv.y,0.)).xyz);}`);
+    };
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400).rotateX(-Math.PI / 2), mat);
+    m.receiveShadow = true; return m;
+  }
+}
+
+export function makeSky(scene, sunDir) {
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { sun: { value: sunDir }, time: { value: 0 } },
+    vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader: `varying vec3 d;uniform vec3 sun;uniform float time;${NOISE}
+      void main(){vec3 v=normalize(d);float y=max(v.y,0.);
+      vec3 c=mix(vec3(.66,.79,.88),vec3(.13,.36,.72),pow(smoothstep(0.,.62,y),.7));
+      float s=max(dot(v,sun),0.);c+=vec3(1.,.82,.55)*(pow(s,420.)*2.+pow(s,9.)*.16);
+      vec2 q=v.xz/(y+.13)*vec2(.9,2.1)+time*.004;
+      float n=vn(q)*.5+vn(q*2.3)*.28+vn(q*5.1)*.14+vn(q*11.)*.08;
+      c=mix(c,vec3(1.,.985,.96),smoothstep(.54,.74,n)*smoothstep(.02,.2,y)*.85);
+      c=mix(vec3(.30,.27,.20),c,smoothstep(-.12,0.,v.y));
+      gl_FragColor=vec4(c,1.);
+      #include <colorspace_fragment>
+      }` });
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1500, 32, 16), mat);
+  m.frustumCulled = false; m.renderOrder = -1; scene.add(m);
+  return m;
+}

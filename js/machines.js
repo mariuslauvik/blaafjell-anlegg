@@ -1,0 +1,462 @@
+// Maskinene: modell, styring og arbeid. Lokalt er +z framover, +x til venstre og y regnes fra bakken.
+import * as THREE from 'three';
+import { HALF, clamp, lerp } from './world.js';
+import { newMix } from './terrain.js';
+import { Body, stepVehicle, GRAV } from './physics.js';
+import { Bed } from './bed.js';
+
+const mat = (color, roughness, metalness, o) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...o });
+const YEL = mat(0xe9a20a, .38, .25), DARK = mat(0x1c1e21, .6, .45), STEEL = mat(0x9a9da0, .32, .9), ROD = mat(0xe6e8ea, .1, 1);
+const GLASS = mat(0x0b181d, .04, .95, { envMapIntensity: 1.6 }), TYRE = mat(0x111112, .92, 0, { side: THREE.DoubleSide });
+const LAMP = mat(0xfff6d8, .3, 0, { emissive: 0xffe9a8, emissiveIntensity: 1.2 });
+const H = 1 / 120, Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
+const C = new THREE.Vector3(), D = new THREE.Vector3(), Pc = new THREE.Vector3(), Vp = new THREE.Vector3(), Vq = new THREE.Vector3(), F = new THREE.Vector3(), T = new THREE.Vector3();
+let SOIL = null;
+export const useSoilMap = map => { SOIL = map; };
+
+function put(parent, geo, m, x = 0, y = 0, z = 0) {
+  const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; parent.add(o); return o;
+}
+const box = (p, m, w, h, d, x, y, z) => put(p, new THREE.BoxGeometry(w, h, d), m, x, y, z);
+const cyl = (p, m, r, l, x, y, z) => put(p, new THREE.CylinderGeometry(r, r, l, 16), m, x, y, z);
+// Sideprofil (z, y) som trekkes ut i bredden, med avrundede kanter.
+function prof(p, m, pts, w, x = 0, bevel = .05) {
+  const s = new THREE.Shape(pts.map(a => new THREE.Vector2(...a)));
+  const g = new THREE.ExtrudeGeometry(s, { depth: w - bevel * 2, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2, steps: 1 });
+  g.translate(0, 0, -(w - bevel * 2) / 2).rotateY(-Math.PI / 2);
+  return put(p, g, m, x);
+}
+// Slår sammen enkle former til én, så hvert hjul bare tegnes én gang.
+function merge(geos) {
+  const g = new THREE.BufferGeometry(), flat = geos.map(o => o.index ? o.toNonIndexed() : o);
+  for (const n of ['position', 'normal']) g.setAttribute(n, new THREE.Float32BufferAttribute(flat.flatMap(o => Array.from(o.attributes[n].array)), 3));
+  return g;
+}
+function wheel(p, r, w, x, y, z) {
+  const g = new THREE.Group(), spin = new THREE.Group(); g.position.set(x, y, z); g.add(spin); p.add(g);
+  const pts = [[r * .58, -w / 2], [r * .9, -w / 2], [r, -w * .36], [r, w * .36], [r * .9, w / 2], [r * .58, w / 2]].map(a => new THREE.Vector2(...a));
+  const lugs = Array.from({ length: 18 }, (_, k) => new THREE.BoxGeometry(w * .5, .07, .13).rotateY(k % 2 ? .5 : -.5).translate((k % 2 ? 1 : -1) * w * .2, r, 0).rotateX(k / 18 * 6.283));
+  put(spin, merge([new THREE.LatheGeometry(pts, 28).rotateZ(-Math.PI / 2), ...lugs]), TYRE);
+  put(spin, new THREE.CylinderGeometry(r * .6, r * .6, w * .7, 20).rotateZ(Math.PI / 2), YEL);
+  put(spin, new THREE.CylinderGeometry(r * .22, r * .22, w * .8, 10).rotateZ(Math.PI / 2), DARK);
+  g.spin = spin; return g;
+}
+const PAD = new THREE.Matrix4();
+function track(p, x, len, r, w) {
+  const c = len / 2 - r, pts = [];
+  for (let k = 0; k <= 10; k++) { const a = -Math.PI / 2 + k / 10 * Math.PI; pts.push([c + Math.cos(a) * r, r + Math.sin(a) * r]); }
+  for (let k = 0; k <= 10; k++) { const a = Math.PI / 2 + k / 10 * Math.PI; pts.push([-c + Math.cos(a) * r, r + Math.sin(a) * r]); }
+  prof(p, TYRE, pts, w, x, .02);
+  prof(p, DARK, pts.map(([z, y]) => [z * .86, r + (y - r) * .62]), w + .1, x, .02);
+  for (let k = -2; k <= 2; k++) put(p, new THREE.CylinderGeometry(r * .42, r * .42, w + .14, 12).rotateZ(Math.PI / 2), STEEL, x, r * .5, k * c * .42);
+  for (const s of [-1, 1]) put(p, new THREE.CylinderGeometry(r * .8, r * .8, w + .14, 14).rotateZ(Math.PI / 2), STEEL, x, r, s * c);
+  const per = 4 * c + 2 * Math.PI * r, n = Math.round(per / .3), pads = new THREE.InstancedMesh(new THREE.BoxGeometry(w + .06, .07, .19), STEEL, n);
+  pads.frustumCulled = false; pads.castShadow = pads.receiveShadow = true; p.add(pads);
+  return dist => {
+    for (let k = 0; k < n; k++) {
+      let s = (((k / n) * per - dist) % per + per) % per, z, y, a;
+      if (s < 2 * c) { z = -c + s; y = 0; a = 0; }
+      else if ((s -= 2 * c) < Math.PI * r) { a = s / r; z = c + Math.sin(a) * r; y = r - Math.cos(a) * r; a = -a; }
+      else if ((s -= Math.PI * r) < 2 * c) { z = c - s; y = 2 * r; a = 0; }
+      else { s -= 2 * c; a = s / r; z = -c - Math.sin(a) * r; y = r + Math.cos(a) * r; a = -a; }
+      pads.setMatrixAt(k, PAD.makeRotationX(a).setPosition(x, y, z));
+    }
+    pads.instanceMatrix.needsUpdate = true;
+  };
+}
+// Ujevn haug som viser hva som ligger i skuffa.
+function heap(p, w, d) {
+  const g = new THREE.SphereGeometry(1, 14, 7, 0, 6.283, 0, Math.PI / 2), q = g.attributes.position;
+  for (let i = 0; i < q.count; i++) { const k = .82 + .3 * Math.sin(i * 7.3) * Math.cos(i * 3.1); q.setXYZ(i, q.getX(i) * k, q.getY(i) * (.8 + .3 * Math.sin(i * 5.3)), q.getZ(i) * k); }
+  g.computeVertexNormals();
+  const m = put(p, g, new THREE.MeshStandardMaterial({ roughness: 1, map: SOIL }));
+  m.show = (mix, cap) => {
+    const f = clamp(mix.v / cap, 0, 1); m.visible = f > .01; if (!m.visible) return;
+    m.scale.set(w * (.6 + .4 * f), .15 + f * .85, d * (.6 + .4 * f));
+    const o = mix.ore / mix.v, gr = mix.gravel / mix.v;
+    m.material.color.setRGB(lerp(lerp(.36, .03, o), .42, gr), lerp(lerp(.15, .14, o), .42, gr), lerp(lerp(.07, .55, o), .4, gr));
+  };
+  return m;
+}
+const turn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+class Machine {
+  // o: mass (kg), box (bredde, høyde, lengde), comH (tyngdepunktets høyde), clear (bakkeklaring), top (takhøyde)
+  constructor(world, o) {
+    Object.assign(this, { w: world, comH: o.comH, baseMass: o.mass, wheels: [], hull: [], balls: [], load: newMix(), steer: 0, dist: 0, slip: 0, effort: 0, ram: .12,
+      hullK: 49 * o.mass, hullC: 7 * o.mass, nearTrees: [], nearRocks: [], px: 0, pz: 0 });
+    this.body = new Body(o.mass, ...o.box);
+    this.root = new THREE.Group(); world.scene.add(this.root);
+    this.model = new THREE.Group(); this.model.position.y = -o.comH; this.root.add(this.model);
+    const [bw, , bl] = o.box;
+    for (const x of [-bw / 2, bw / 2]) for (const z of [-bl / 2, bl / 2])
+      this.hull.push(new THREE.Vector3(x, o.clear - o.comH, z), new THREE.Vector3(x * .8, o.top - o.comH, z * .6));
+  }
+  get x() { return this.body.pos.x; } get z() { return this.body.pos.z; } get y() { return this.body.pos.y - this.comH; }
+  get fwd() { return this.body.dir(Z, F); }
+  get yaw() { const f = this.fwd; return Math.atan2(f.x, f.z); }
+  get speed() { return this.body.vel.dot(this.fwd); }
+  get slope() { const f = this.fwd; return f.y / Math.hypot(f.x, f.z); }
+  // o: n (antall hjul), freq og zeta (fjæring), rest (fjærvei), fmax (N), vmax (m/s), muF/muL (grep langs og på tvers)
+  addWheel(x, z, r, o) {
+    const share = this.baseMass / o.n, k = share * (2 * Math.PI * o.freq) ** 2, sag = share * GRAV / k;
+    const w = { at: new THREE.Vector3(x, r + o.rest - sag - this.comH, z), r, rest: o.rest, min: .04, len: o.rest - sag, k, maxN: share * GRAV * 4, c: 2 * o.zeta * Math.sqrt(k * share),
+      steers: !!o.steers, steer: 0, thr: 0, fmax: o.fmax, vmax: o.vmax, muF: o.muF ?? 1, muL: o.muL ?? 1, brake: 1, rr: .03, grip: .7, N: 0, jf: 0, jl: 0, vf: 0,
+      P: new THREE.Vector3(), n: new THREE.Vector3(0, 1, 0), side: Math.sign(x) };
+    this.wheels.push(w); return w;
+  }
+  addTracks(halfW, zs, o) { for (const s of [1, -1]) for (const z of zs) this.addWheel(s * halfW, z, .3, { ...o, n: zs.length * 2 }).servo = true; }
+  ball(x, y, z, r) { this.balls.push({ c: new THREE.Vector3(x, y - this.comH, z), r }); }
+  driveTracks(inp, mix = .5) {
+    this.steer = inp.steer;
+    // I bratt utforbakke holder føreren igjen, så maskinen kryper over kanten i stedet for å stupe.
+    const down = -this.fwd.y * Math.sign(inp.thr), ease = clamp(1 - (down - .3) * 2.2, .3, 1);
+    for (const w of this.wheels) w.thr = clamp(inp.thr - w.side * inp.steer * (Math.abs(inp.thr) > .1 ? mix : .5), -1, 1) * ease;
+  }
+  // Setter maskinen rett ned på bakken, i ro.
+  place(x, z, yaw) {
+    const b = this.body; b.quat.setFromAxisAngle(Y, yaw); b.inv.copy(b.quat).invert(); b.vel.set(0, 0, 0); b.ang.set(0, 0, 0);
+    let top = -1e9;
+    for (const w of this.wheels) { b.dir(w.at, C); top = Math.max(top, this.w.t.sample(x + C.x, z + C.z)); w.len = w.rest; }
+    b.pos.set(x, top + this.comH + .05, z); this.px = x; this.pz = z; this.pose();
+  }
+  pose() { this.root.position.copy(this.body.pos); this.root.quaternion.copy(this.body.quat); this.root.updateMatrixWorld(true); }
+  point(lx, ly, lz, out) { return this.body.toWorld(out.set(lx, ly - this.comH, lz), out); }
+  at(lx, lz) { this.point(lx, 0, lz, T); return [T.x, T.z]; }
+  local(x, z) { const dx = x - this.x, dz = z - this.z, a = this.yaw, s = Math.sin(a), c = Math.cos(a); return [dx * c - dz * s, dx * s + dz * c]; }
+  step(dt, inp) {
+    const nat = this.w.nature, x = this.x, z = this.z;
+    this.nearTrees = nat.trees.filter(t => Math.abs(t.x - x) < 16 && Math.abs(t.z - z) < 16);
+    this.nearRocks = nat.rocks.filter(r => Math.abs(r.x - x) < 8 && Math.abs(r.z - z) < 8);
+    this.control(dt, inp);
+    const n = Math.max(1, Math.round(dt / H)), h = dt / n;
+    for (let k = 0; k < n; k++) { stepVehicle(this, h, this.w.t); this.forces?.(h); this.collide(h); }
+    // Kartkanten og dypt vann stopper maskinen.
+    const b = this.body, lim = HALF - 9;
+    if (Math.abs(b.pos.x) > lim || Math.abs(b.pos.z) > lim || this.w.t.sample(b.pos.x, b.pos.z) < -1.3) { b.pos.x = this.px; b.pos.z = this.pz; b.vel.x *= -.2; b.vel.z *= -.2; }
+    this.px = b.pos.x; this.pz = b.pos.z;
+    this.pose(); this.ground(dt, inp); this.after(dt, inp);
+  }
+  // Det hjul og belter gjør med bakken, og det bakken gjør med dem.
+  ground(dt, inp) {
+    const t = this.w.t; let spin = 0, down = 0;
+    for (const w of this.wheels) {
+      if (!w.N) continue;
+      down++;
+      const i = t.index(w.P.x, w.P.z), soft = Math.min(1, t.loose[i] * 3) * (1 - t.pack[i]), moving = Math.abs(w.vf) > .15;
+      w.grip = t.grip(w.P.x, w.P.z); w.rr = .025 + .22 * soft;
+      if (moving || w.slipping) t.press(i, dt * w.N / 3e4);
+      if (w.slipping && Math.abs(w.thr) > .3) { spin++; if (Math.random() < .25) this.w.nature.spray(w.P.x, w.P.y + .15, w.P.z, 1, null, .4, 3); }
+      if (moving && t.grass[i] < .5 && t.pack[i] < .95 && Math.random() < Math.abs(w.vf) * dt * .5) this.w.dust(w.P.x, w.P.y + .3, w.P.z, 1 + Math.abs(w.vf) * .15);
+    }
+    const stuck = spin >= this.wheels.length / 2 && Math.abs(this.speed) < .5 && Math.abs(inp.thr) > .3;
+    this.slip = stuck ? this.slip + dt : Math.max(0, this.slip - dt * 2);
+    if (this.slip > 1.2 && inp.active) this.w.say(this.slope * Math.sign(inp.thr) > .2 ? 'For bratt! Slak ut bakken eller legg veien i sving.' : 'Hjulene spinner. Pakk massen eller legg grus.');
+    if (!down && this.body.dir(Y, C).y < .3 && inp.active) this.w.say('Maskinen har veltet. Trykk R for å rette den opp.');
+    this.dist += this.speed * dt; this.effort = Math.max(Math.abs(inp.thr), Math.abs(inp.steer) * .6);
+  }
+  collide(h) {
+    const b = this.body, nat = this.w.nature;
+    for (const ball of this.balls) {
+      b.toWorld(ball.c, C);
+      for (const o of this.w.machines) {
+        if (o === this) continue;
+        for (const ob of o.balls) {
+          o.body.toWorld(ob.c, D); D.subVectors(C, D); const d = D.length(), pen = ball.r + ob.r - d;
+          if (pen <= 0 || d < 1e-3) continue;
+          D.multiplyScalar(1 / d); Pc.copy(C).addScaledVector(D, -ball.r);
+          const vn = b.velAt(Pc, Vp).sub(o.body.velAt(Pc, Vq)).dot(D), m = Math.min(b.mass, o.body.mass), j = Math.max(0, 40 * m * pen - 4 * m * vn) * h;
+          b.impulse(D, j, Pc); o.body.impulse(D, -j, Pc);
+        }
+      }
+      for (const o of this.w.obstacles) this.cylinder(o.x, o.z, o.r, ball.r, h, 1e12);
+      for (const t of this.nearTrees) {
+        if (t.state === 2) nat.pushLog(t, C, ball.r, b, h);
+        else if (t.state === 0 && C.y - ball.r < t.y + 5 && this.cylinder(t.x, t.z, .24 * t.size, ball.r * .9, h, 1.6e5 * t.size * t.size / this.ram)) nat.fell(t, Math.atan2(-D.x, -D.z));
+      }
+      for (const r of this.nearRocks) {
+        D.set(C.x - r.x, C.y - r.y, C.z - r.z); const d = D.length(), pen = ball.r + r.r - d;
+        if (pen <= 0 || d < 1e-3) continue;
+        D.multiplyScalar(1 / d); Pc.copy(C).addScaledVector(D, -ball.r); b.velAt(Pc, Vp);
+        const vn = (Vp.x - r.vx) * D.x + (Vp.y - r.vy) * D.y + (Vp.z - r.vz) * D.z;
+        if (vn < 0) { const j = -1.1 * vn / (1 / b.effMass(Pc, D) + 1 / r.mass); b.impulse(D, j, Pc); r.vx -= D.x * j / r.mass; r.vy -= D.y * j / r.mass; r.vz -= D.z * j / r.mass; }
+        r.x -= D.x * pen * .5; r.z -= D.z * pen * .5; r.awake = true;
+      }
+    }
+  }
+  // Bare beltemaskinene (ram 3) er tunge nok foran til å felle trær; hjulmaskiner stopper mot stammen.
+  // Støt mot en loddrett stamme eller vegg. Returnerer true hvis kraften er større enn den tåler.
+  cylinder(x, z, cr, br, h, strength) {
+    D.set(C.x - x, 0, C.z - z); const d = D.length(), pen = br + cr - d;
+    if (pen <= 0 || d < 1e-3) return false;
+    D.multiplyScalar(1 / d); Pc.copy(C).addScaledVector(D, -br);
+    const b = this.body, f = Math.max(0, 40 * b.mass * pen - 6 * b.mass * b.velAt(Pc, Vp).dot(D));
+    b.impulse(D, Math.min(f, strength) * h, Pc);
+    return f > strength;
+  }
+  after() {}
+  save() { return { p: this.body.pos.toArray(), q: this.body.quat.toArray(), load: { ...this.load } }; }
+  restore(o) {
+    const b = this.body; b.pos.fromArray(o.p); b.quat.fromArray(o.q).normalize(); b.inv.copy(b.quat).invert(); b.vel.set(0, 0, 0); b.ang.set(0, 0, 0);
+    Object.assign(this.load, o.load); this.px = b.pos.x; this.pz = b.pos.z; this.pose();
+  }
+}
+
+export class Excavator extends Machine {
+  constructor(w, x, z, yaw) {
+    super(w, { mass: 21000, box: [2.9, 2.6, 4.6], comH: 1.1, clear: .5, top: 3.3 });
+    Object.assign(this, { name: 'Gravemaskin', key: 'excavator', ram: 3, cap: 1.8, phase: 0, digging: false, tip: null, open: 0, swing: 0, work: 0, tipVel: new THREE.Vector3() });
+    this.addTracks(1.25, [-1.65, -.55, .55, 1.65], { freq: 3.5, zeta: .8, rest: .22, fmax: 37e3, vmax: 3, muF: 1.15, muL: .7 });
+    this.ball(0, 1.4, 1, 1.7); this.ball(0, 1.4, -1.3, 1.7);
+    const r = this.model;
+    this.rollTracks = [track(r, 1.25, 4.6, .46, .62), track(r, -1.25, 4.6, .46, .62)];
+    box(r, DARK, 2, .5, 2.6, 0, .75, 0); put(r, new THREE.CylinderGeometry(.85, .95, .35, 24), DARK, 0, 1.1, 0);
+    const h = this.house = new THREE.Group(); h.position.y = 1.25; r.add(h);
+    box(h, DARK, 2.7, .22, 3.8, 0, .1, -.55);
+    prof(h, YEL, [[-2.75, .2], [-2.95, .6], [-2.75, 1.45], [-.5, 1.4], [-.4, .2]], 2.7);
+    prof(h, DARK, [[-2.98, .25], [-3.05, .7], [-2.9, 1.0], [-2.7, .25]], 2.74);
+    box(h, YEL, .85, .75, 1.7, -.92, .58, .45); box(h, DARK, 1.6, .08, 1.3, -.3, 1.5, -1.7);
+    cyl(h, STEEL, .08, .8, -.9, 1.85, -2.1); box(h, DARK, .9, .5, .05, -.6, .85, -2.99);
+    for (const s of [-1.3, 1.3]) { cyl(h, DARK, .025, .9, s, 1.9, -1.6); cyl(h, DARK, .025, .9, s, 1.9, -.6); box(h, DARK, .05, .05, 1.05, s, 2.35, -1.1); }
+    prof(h, YEL, [[-.35, .2], [-.35, 2.1], [.75, 2.1], [1.3, 1.15], [1.3, .2]], .98, .83);
+    prof(h, GLASS, [[-.2, .95], [-.2, 1.95], [.72, 1.95], [1.17, 1.15], [1.17, .95]], 1.03, .83, .01);
+    prof(h, GLASS, [[.8, 2.0], [1.34, 1.12], [1.34, .5], [1.28, .5], [1.28, 1.1], [.74, 2.0]], .82, .83, .01);
+    box(h, LAMP, .18, .12, .06, .55, 2.2, .72); box(h, LAMP, .18, .12, .06, 1.1, 2.2, .72);
+    const b = this.boom = new THREE.Group(); b.position.set(-.05, .55, .95); h.add(b);
+    prof(b, YEL, [[-.15, -.22], [1.9, .62], [5.45, -.16], [5.6, .1], [5.45, .24], [2.3, 1.2], [1.6, 1.15], [-.2, .2]], .42);
+    for (const s of [-1, 1]) this.rod(b, .3 * s, [.5, -.55], [2.1, .55]);
+    this.rod(b, 0, [2.2, 1.35], [4.9, .62]);
+    const st = this.stick = new THREE.Group(); st.position.z = 5.5; b.add(st);
+    prof(st, YEL, [[-.75, .1], [-.1, .42], [.5, .34], [3.3, .12], [3.4, -.12], [.3, -.22], [-.2, -.2]], .34);
+    this.rod(st, 0, [.3, .5], [2.6, .32]);
+    const k = this.bucket = new THREE.Group(); k.position.z = 3.3; st.add(k);
+    const side = [[0, .16], [.95, -.05], [1.3, -.42], [.9, -.95], [.45, -1.02], [.05, -.55], [-.15, 0]];
+    for (const s of [-1, 1]) prof(k, DARK, side, .07, .6 * s, .01);
+    prof(k, DARK, [[.95, -.05], [1.3, -.42], [.9, -.95], [.45, -1.02], [.45, -.95], [.86, -.88], [1.2, -.42], [.9, -.1]], 1.2, 0, .01);
+    for (let i = -2; i <= 2; i++) prof(k, STEEL, [[.5, -1.02], [.15, -1.16], [.5, -.93]], .11, i * .27, .005);
+    this.fill = heap(k, .5, .5); this.fill.position.set(0, -.5, .6);
+    this.place(x, z, yaw);
+  }
+  rod(p, x, [z1, y1], [z2, y2]) {
+    const g = new THREE.Group(), l = Math.hypot(z2 - z1, y2 - y1); g.position.set(x, y1, z1); g.rotation.x = -Math.atan2(y2 - y1, z2 - z1); p.add(g);
+    put(g, new THREE.CylinderGeometry(.09, .09, l * .6, 12).rotateX(Math.PI / 2), DARK, 0, 0, l * .3);
+    put(g, new THREE.CylinderGeometry(.05, .05, l * .5, 10).rotateX(Math.PI / 2), ROD, 0, 0, l * .75);
+  }
+  control(dt, inp) {
+    this.driveTracks(inp);
+    const t = this.w.t, truck = this.w.truck;
+    if (!this.tip) { this.tip = new THREE.Vector3(); this.point(0, 2, 6.5, this.tip); }
+    const px = this.tip.x, py = this.tip.y, pz = this.tip.z;
+    // Målpunktet holdes innenfor armens rekkevidde.
+    let [gx, gz] = inp.active && inp.aim ? [inp.aim.x, inp.aim.z] : this.at(...(this.rest ?? [0, 6.5]));
+    const dx = gx - this.x, dz = gz - this.z, d = Math.hypot(dx, dz) || 1, full = this.load.v >= this.cap * .985, over = truck.holds(gx, gz);
+    this.digging = !!(inp.active && inp.dig && !full && !over);
+    // Ett grav er en bue: ned i bakken, inn mot maskinen og opp igjen.
+    this.phase = this.digging ? (this.phase + dt / 1.7) % 1 : 0;
+    const reach = clamp(d - (this.digging ? (this.phase - .25) * 2.2 : 0), 3.6, 9.4);
+    gx = this.x + dx / d * reach; gz = this.z + dz / d * reach;
+    if (inp.active && !this.digging) this.rest = this.local(gx, gz);
+    const ground = t.sample(gx, gz);
+    const gy = this.digging ? ground - .1 - .75 * Math.sin(Math.PI * this.phase) : Math.max(ground + 1.7, over ? truck.rimY + 1.5 : -99);
+    const k = 1 - Math.exp(-dt * 7), mx = gx - this.tip.x, mz = gz - this.tip.z, m = Math.hypot(mx, mz), s = Math.min(k, 9 * dt / (m || 1));
+    this.tip.x += mx * s; this.tip.z += mz * s; this.tip.y += clamp((gy - this.tip.y) * k, -8 * dt, 8 * dt);
+    if (!this.digging) this.tip.y = Math.max(this.tip.y, t.sample(this.tip.x, this.tip.z) + .2);
+    this.tipVel.set(this.tip.x - px, this.tip.y - py, this.tip.z - pz).multiplyScalar(1 / dt);
+    this.work = 0;
+    if (this.digging) {
+      const before = this.load.v;
+      t.each(this.tip.x, this.tip.z, .95 + this.cap * .1, (i, dist) => {
+        const room = this.cap - this.load.v; if (room <= 0) return;
+        const cut = t.heightAt(i) - this.tip.y - dist * .25;
+        if (cut > 0) t.take(i, Math.min(cut, dt * (2 + this.cap * .5), room / .5625), this.load);
+      });
+      this.work = this.load.v - before; this.w.stats.dug += this.work;
+      if (this.work > .001 && Math.random() < .6) this.w.nature.spray(this.tip.x, this.tip.y + .5, this.tip.z, 2, this.load, 1.1, 2.5);
+    }
+    if (inp.active) {
+      for (const tr of this.nearTrees) if (!tr.state && Math.hypot(tr.x - this.tip.x, tr.z - this.tip.z) < 1 && this.tip.y < tr.y + 5) this.w.nature.fell(tr, Math.atan2(dx, dz));
+      for (const r of this.nearRocks) {
+        const ex = r.x - this.tip.x, ez = r.z - this.tip.z, q = Math.hypot(ex, ez);
+        if (q < r.r + .7 && Math.abs(this.tip.y - r.y) < r.r + .8) { r.vx += (ex / (q || 1) * 6 + this.tipVel.x) * dt * 3; r.vz += (ez / (q || 1) * 6 + this.tipVel.z) * dt * 3; r.awake = true; }
+      }
+    }
+    const dump = inp.active && inp.dump && this.load.v > 0;
+    this.open = lerp(this.open, dump ? 1 : 0, 1 - Math.exp(-dt * 8));
+    if (dump && this.open > .5) this.w.pour(this.load, dt * this.cap * 1.3, T.copy(this.tip).setY(this.tip.y + .1), this.tipVel, .5, .02);
+  }
+  after(dt) {
+    const p = this.model.worldToLocal(T.copy(this.tip)), L1 = 5.5, L2 = 3.3;
+    this.swing += turn(this.swing, Math.atan2(p.x, p.z)) * (1 - Math.exp(-dt * 14));
+    this.house.rotation.y = this.swing;
+    const r = Math.hypot(p.x, p.z) - .85, y = p.y - .75, d = clamp(Math.hypot(r, y), 2.5, L1 + L2 - .05), base = Math.atan2(y, r);
+    const a = base + Math.acos(clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1));
+    const b = Math.atan2(Math.sin(base) * d - L1 * Math.sin(a), Math.cos(base) * d - L1 * Math.cos(a));
+    this.boom.rotation.x = -a; this.stick.rotation.x = -(b - a);
+    const att = this.digging ? .3 - this.phase * 1.1 : lerp(-1.15, 1.15, this.open);
+    this.att = lerp(this.att ?? att, att, 1 - Math.exp(-dt * 9));
+    this.bucket.rotation.x = b - this.att;
+    this.fill.show(this.load, this.cap);
+    this.side = this.side ?? [0, 0];
+    this.wheels.forEach(w => { this.side[w.side > 0 ? 0 : 1] += w.vf * dt / 4; });
+    this.rollTracks.forEach((f, i) => f(this.side[i]));
+  }
+}
+
+export class Truck extends Machine {
+  constructor(w, x, z, yaw) {
+    super(w, { mass: 13000, box: [2.6, 2.4, 7.6], comH: 1.0, clear: .6, top: 3.1 });
+    Object.assign(this, { name: 'Dumper', key: 'truck', cap: 10, tilt: 0, fmaxAll: 105e3, vtop: 9.5, gravelQueue: 0 });
+    const o = { n: 6, freq: 2.4, zeta: .55, rest: .34, fmax: 17500, vmax: 13 }, m = this.model;
+    this.vis = [];
+    for (const [z, steers] of [[2.55, true], [-1.35, false], [-2.75, false]]) for (const s of [1, -1]) {
+      const wh = this.addWheel(s * 1.12, z, .64, { ...o, steers }); this.vis.push([wh, wheel(m, .64, .5, s * 1.12, .64, z)]);
+    }
+    this.ball(0, 1.7, 2.5, 1.45); this.ball(0, 1.6, 0, 1.45); this.ball(0, 1.6, -2.6, 1.45);
+    box(m, DARK, 1.0, .32, 7.4, 0, 1.12, -.35); box(m, DARK, 2.5, .3, .45, 0, .95, 3.6);
+    prof(m, YEL, [[1.75, 1.3], [1.75, 3.15], [3.0, 3.15], [3.58, 2.3], [3.62, 1.3]], 2.5);
+    prof(m, GLASS, [[2.96, 3.1], [3.56, 2.3], [3.6, 2.33], [3.0, 3.13]], 2.2, 0, .01);
+    box(m, GLASS, 2.54, .62, .95, 0, 2.62, 2.4); box(m, DARK, 1.7, .55, .06, 0, 1.75, 3.63);
+    for (const s of [-1, 1]) { box(m, LAMP, .34, .2, .06, s * 1.0, 1.75, 3.64); box(m, DARK, .62, .08, 1.7, s * 1.12, 1.42, 2.55); box(m, DARK, .08, .3, .2, s * 1.4, 2.6, 3.3); }
+    cyl(m, STEEL, .09, 1.7, -1.05, 2.5, 1.6); put(m, new THREE.CylinderGeometry(.32, .32, 1.1, 16).rotateX(Math.PI / 2), STEEL, 1.05, 1.0, .7);
+    // Lasteplanet er hengslet bakerst.
+    const b = this.bedG = new THREE.Group(); b.position.set(0, 1.42, -3.75); m.add(b);
+    box(b, YEL, 2.72, .1, 4.72, 0, -.05, 2.3);
+    for (const z of [.6, 1.7, 2.8, 3.9]) box(b, DARK, 2.5, .14, .12, 0, -.16, z);
+    const wl = this.walls = new THREE.Group(); b.add(wl);
+    for (const s of [-1, 1]) { box(wl, YEL, .1, 1, 4.72, s * 1.31, .5, 2.3); for (const z of [.5, 1.6, 2.7, 3.8]) box(wl, DARK, .06, 1, .12, s * 1.38, .5, z); }
+    box(wl, YEL, 2.72, 1.3, .1, 0, .65, 4.66); box(wl, YEL, 2.72, .08, .9, 0, 1.3, 5.1);
+    this.gate = new THREE.Group(); b.add(this.gate); this.flap = box(this.gate, YEL, 2.6, 1, .08, 0, -.5, 0);
+    this.bed = new Bed(b, SOIL); this.setCap(10);
+    this.place(x, z, yaw);
+  }
+  // Større plan betyr høyere karmer.
+  setCap(cap) {
+    const h = this.bed.wallH = cap / (this.bed.wd * this.bed.ln); this.cap = cap;
+    this.walls.scale.y = h; this.gate.position.set(0, h, -.06); this.flap.scale.y = h; this.flap.position.y = -h / 2;
+  }
+  get rimY() { return this.y + 1.5 + this.bed.wallH; }
+  holds(x, z) { const [lx, lz] = this.local(x, z); return Math.abs(lx) < 1.25 && lz > -3.75 && lz < .85; }
+  control(dt, inp) {
+    this.steer = lerp(this.steer, inp.steer * .6 / (1 + Math.abs(this.speed) * .12), 1 - Math.exp(-dt * 5));
+    // Sperret drivverk: kraften går til de hjulene som har last, ikke til dem som henger i lufta.
+    let sum = 0; for (const w of this.wheels) sum += w.N;
+    for (const w of this.wheels) { w.thr = inp.thr; w.fmax = sum > 1 ? this.fmaxAll * w.N / sum : this.fmaxAll / 6; w.vmax = this.vtop * (inp.thr < 0 ? .4 : 1); if (w.steers) w.steer = this.steer; }
+    this.tilt = clamp(this.tilt + (inp.active && inp.dump ? .55 : -.8) * dt, 0, 1.02);
+    if (this.gravelQueue > 0) {       // grus renner ned fra siloen
+      const v = Math.min(this.gravelQueue, dt * 4); this.gravelQueue -= v;
+      this.point((Math.random() - .5) * 1.4, 6, -1.4 + (Math.random() - .5) * 2.6, C); this.w.pour({ v, ore: 0, gravel: v }, v, C, this.body.vel, .5, .04);
+    }
+    this.body.setMass(this.baseMass + this.bed.volume * 1700);
+  }
+  after(dt) {
+    this.bedG.rotation.x = -this.tilt; this.gate.rotation.x = this.tilt * 1.05; this.bedG.updateMatrixWorld(true);
+    const bed = this.bed; bed.frame();
+    bed.relax(dt, this.tilt > .1, (mix, local, vx, vz) => {
+      Vp.set(vx, 0, vz).applyQuaternion(this.bedG.getWorldQuaternion(new THREE.Quaternion())).add(this.body.vel);
+      this.w.pour(mix, mix.v, D.copy(local).applyMatrix4(this.bedG.matrixWorld), Vp, .25, .04);
+    });
+    bed.draw();
+    for (const [w, g] of this.vis) { g.position.y = w.at.y + this.comH - w.len; g.rotation.y = w.steer; g.spin.rotation.x += (w.slipping && !w.braking ? w.thr * 9 : w.vf / w.r) * dt; }
+  }
+  save() { return { ...super.save(), bed: this.bed.save() }; }
+  restore(o) { super.restore(o); this.bed.load(o.bed); }
+}
+
+export class Dozer extends Machine {
+  constructor(w, x, z, yaw) {
+    super(w, { mass: 17000, box: [2.7, 2.6, 4.4], comH: .9, clear: .5, top: 3 });
+    Object.assign(this, { name: 'Bulldoser', key: 'dozer', ram: 3, blade: .5, bladeW: 4, cap: 5, grade: null, pushed: 0, bladeF: 0, relief: 0 });
+    this.addTracks(1.15, [-1.6, -.55, .55, 1.6], { freq: 3.5, zeta: .8, rest: .22, fmax: 34e3, vmax: 3.2, muF: 1.2, muL: .7 });
+    this.ball(0, 1.4, .6, 1.6); this.ball(0, 1.4, -1.2, 1.6);
+    for (const s of [-1.3, 0, 1.3]) this.ball(s, .9, 2.75, .85);
+    const r = this.model;
+    this.rollTracks = [track(r, 1.15, 4.4, .55, .62), track(r, -1.15, 4.4, .55, .62)];
+    prof(r, YEL, [[-1.9, .6], [-1.9, 1.75], [.1, 1.75], [2.0, 1.6], [2.1, .7]], 1.6);
+    prof(r, DARK, [[2.05, .7], [1.98, 1.55], [2.14, 1.55], [2.2, .7]], 1.4);
+    prof(r, YEL, [[-1.5, 1.7], [-1.5, 2.95], [.1, 2.95], [.35, 1.7]], 1.6);
+    prof(r, GLASS, [[-1.3, 1.95], [-1.3, 2.8], [.05, 2.8], [.2, 1.95]], 1.66, 0, .01); prof(r, GLASS, [[.1, 2.85], [.36, 1.8], [.4, 1.8], [.16, 2.85]], 1.35, 0, .01);
+    cyl(r, STEEL, .07, .9, .5, 2.15, 1.1);
+    for (const s of [-1, 1]) { box(r, LAMP, .2, .14, .06, s * .55, 3.05, .1); prof(r, STEEL, [[-2.6, 1.1], [-2.0, 1.1], [-2.0, .9], [-2.45, .9], [-2.6, .1], [-2.75, .15]], .14, s * .5, .01); }
+    const b = this.bladeG = new THREE.Group(); r.add(b);
+    this.bladeM = prof(b, YEL, [[2.75, 0], [2.5, .35], [2.45, .8], [2.65, 1.25], [2.78, 1.25], [2.58, .8], [2.62, .4], [2.88, 0]], 1, 0, .01);
+    this.edge = prof(b, STEEL, [[2.78, -.06], [2.68, .16], [2.74, .18], [2.94, -.06]], 1, 0, .005);
+    for (const s of [-1, 1]) { prof(b, DARK, [[-.2, .42], [-.2, .62], [2.6, .5], [2.6, .28]], .18, s * 1.62, .01); put(b, new THREE.CylinderGeometry(.06, .06, 1.5, 10).rotateX(1.1), ROD, s * .7, 1.1, 1.9); }
+    this.guide = new THREE.Mesh(new THREE.PlaneGeometry(4, 26).rotateX(-Math.PI / 2).translate(0, 0, 13), new THREE.MeshBasicMaterial({ color: 0x3aa0ff, transparent: true, opacity: .22, depthWrite: false, side: THREE.DoubleSide }));
+    this.guide.rotation.order = 'YXZ'; this.guide.visible = false; w.scene.add(this.guide);
+    this.place(x, z, yaw);
+  }
+  toggleGrade() { this.grade = this.grade ? null : { x: this.x, z: this.z, y: this.y, yaw: this.yaw, s: 0 }; }
+  planeY(x, z) { const g = this.grade; return g.y + g.s * ((x - g.x) * Math.sin(g.yaw) + (z - g.z) * Math.cos(g.yaw)); }
+  control(dt, inp) {
+    const g = this.grade, yaw = this.yaw;
+    this.driveTracks(inp);
+    if (inp.active) {
+      if (g) { g.s = clamp(g.s + inp.lift * dt * .12, -.4, .4); if (Math.abs(this.speed) < .1 && Math.abs(inp.steer) > .1) Object.assign(g, { x: this.x, z: this.z, y: this.planeY(this.x, this.z), yaw }); }
+      else this.blade = clamp(this.blade + inp.lift * dt * .8, -.55, 1.3);
+    }
+    if (g) { this.point(0, 0, 2.85, C); // Står maskinen fast i for dypt kutt, løftes skjæret litt til den får tak igjen.
+      this.relief = clamp(this.relief + (this.bladeF > 0 && inp.thr > .3 && this.speed < .6 ? dt * .35 : -dt * .12), 0, .8);
+      this.blade = lerp(this.blade, clamp((this.planeY(C.x, C.z) - C.y) / Math.max(.5, this.body.dir(Y, D).y), -.3, 1.4) + this.relief, 1 - Math.exp(-dt * 12)); }   // tynne skjær: aldri mer enn 30 cm per pass
+    this.guide.visible = !!g && inp.active;
+    if (g) { this.guide.position.set(this.x, this.planeY(this.x, this.z) + .08, this.z); this.guide.rotation.set(-Math.atan(g.s * Math.cos(yaw - g.yaw)), yaw, 0); this.guide.scale.x = this.bladeW / 4; }
+    this.pushed = 0; const was = this.bladeF; this.bladeF = 0;
+    if (this.speed > .05 || (was > 0 && inp.thr > .3)) this.plow(dt);
+  }
+  // Skjæret kutter alt over eggen og legger massen rett foran, så haugen bygger seg opp i selve terrenget.
+  plow(dt) {
+    const t = this.w.t, mix = newMix(), hw = this.bladeW / 2, e = this.point(0, this.blade, 2.85, new THREE.Vector3());
+    const left = this.body.dir(C.set(1, 0, 0), C).y, ahead = this.fwd.y; let deep = 0;
+    t.each(e.x, e.z, hw + 1, (i, d, x, z) => {
+      const [lx, lz] = this.local(x, z);
+      if (Math.abs(lx) > hw || lz < 2.3 || lz > 3.45 || mix.v > this.cap) return;
+      const cut = t.heightAt(i) - (e.y + lx * left + (lz - 2.85) * ahead);
+      if (cut > .01) { const got = Math.min(cut, t.loose[i] + dt); t.take(i, got, mix); deep = Math.max(deep, cut - got); }   // løs masse følger med, fast grunn må skrapes
+    });
+    if (!mix.v) return;
+    this.pushed = mix.v; this.bladeF = Math.min(1.2e5, mix.v * 2.4e4 + deep * 2e5); this.w.stats.dug += mix.v * .15;
+    if (Math.random() < .5) { const p = this.at((Math.random() - .5) * this.bladeW, 3.6); this.w.nature.spray(p[0], e.y + .7, p[1], 1, mix, .5, 1.5); }
+    const n = Math.max(3, Math.round(this.bladeW / 1.1)), part = mix.v / n;
+    for (let k = 0; k < n; k++) { const p = this.at((k / (n - 1) - .5) * (this.bladeW - 1.2), 4.15); t.drop(p[0], p[1], .85, mix, part * 1.001); }
+    if (mix.v > 0) { const p = this.at(0, 4.15); t.drop(p[0], p[1], 1, mix, mix.v); }
+  }
+  // Massen foran skjæret holder igjen.
+  forces(h) {
+    const v = this.speed;
+    if (this.bladeF <= 0 || v < .02) return;
+    this.point(0, .6, 2.9, C); this.body.dir(Z, D);
+    this.body.impulse(D, -Math.min(this.bladeF * h, v * this.body.effMass(C, D)), C);
+  }
+  after(dt) {
+    this.bladeG.position.y = this.blade; this.bladeM.scale.x = this.edge.scale.x = this.bladeW;
+    this.side = this.side ?? [0, 0];
+    this.wheels.forEach(w => { this.side[w.side > 0 ? 0 : 1] += w.vf * dt / 4; });
+    this.rollTracks.forEach((f, i) => f(this.side[i]));
+  }
+}
+
+export class Roller extends Machine {
+  constructor(w, x, z, yaw) {
+    super(w, { mass: 9000, box: [2.3, 2.4, 4.6], comH: 1, clear: .45, top: 2.9 });
+    Object.assign(this, { name: 'Vals', key: 'roller' });
+    const o = { n: 4, freq: 3, zeta: .7, rest: .2, fmax: 14e3, vmax: 3.6 }, r = this.model;
+    this.front = [this.addWheel(.8, 1.8, .78, { ...o, steers: true }), this.addWheel(-.8, 1.8, .78, { ...o, steers: true })];
+    this.rear = [1, -1].map(s => [this.addWheel(s * .95, -1.3, .72, o), wheel(r, .72, .5, s * .95, .72, -1.3)]);
+    this.ball(0, 1.3, .9, 1.4); this.ball(0, 1.3, -1, 1.4);
+    this.yoke = new THREE.Group(); this.yoke.position.set(0, .78, 1.8); r.add(this.yoke);
+    this.drum = put(this.yoke, new THREE.CylinderGeometry(.78, .78, 2.2, 32).rotateZ(Math.PI / 2), STEEL);
+    for (const s of [-1, 1]) box(this.yoke, YEL, .14, .4, 2.1, s * 1.22, .1, -.5);
+    prof(r, YEL, [[-2.1, .8], [-2.1, 1.65], [-.4, 1.75], [.6, 1.3], [.6, .8]], 1.7);
+    prof(r, YEL, [[-.9, 1.6], [-.9, 2.9], [.5, 2.9], [.6, 1.6]], 1.5); prof(r, GLASS, [[-.75, 1.85], [-.75, 2.75], [.38, 2.75], [.45, 1.85]], 1.56, 0, .01);
+    this.place(x, z, yaw);
+  }
+  control(dt, inp) {
+    this.steer = lerp(this.steer, inp.steer * .5, 1 - Math.exp(-dt * 4));
+    for (const w of this.wheels) { w.thr = inp.thr; if (w.steers) w.steer = this.steer; }
+    if (Math.abs(this.speed) > .1) { const p = this.at(0, 1.8); this.w.t.each(p[0], p[1], 1.4, i => this.w.t.press(i, dt * 2.2)); }
+  }
+  after(dt) {
+    this.yoke.rotation.y = this.steer; this.yoke.position.y = this.front[0].at.y + this.comH - this.front[0].len;
+    this.drum.rotation.x += this.front[0].vf / .78 * dt;
+    for (const [w, g] of this.rear) { g.position.y = w.at.y + this.comH - w.len; g.spin.rotation.x += w.vf / w.r * dt; }
+  }
+}
