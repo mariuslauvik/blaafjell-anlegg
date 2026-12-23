@@ -250,6 +250,7 @@ const HELP = {
 const COMMON = [['X', 'førerhus'], ['T', 'fyll diesel'], ['O', 'kontrakter'], ['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd'], ['Esc', 'pause']];
 function drawKeys() { $('#keys').innerHTML = [...HELP[active.key], ['V', `fart: ${GEARS[active.gear][0].toLowerCase()}`], ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; '); }
 const text = (s, v) => { const e = $(s); if (e.textContent !== v) e.textContent = v; };
+let hudStrain = 0;
 function drawHud() {
   text('#money', kr(progress.money));
   text('#rank b', RANKS[progress.rank].name); $('#rank i').style.width = progress.toNext * 100 + '%';
@@ -262,6 +263,11 @@ function drawHud() {
   const fuel = active.fuel / active.tank;
   text('#speed', `${Math.round(Math.abs(active.speed) * 3.6)} km/t`); text('#gearTxt', GEARS[active.gear][0]); text('#fuelTxt', `Diesel ${Math.round(active.fuel)} l`);
   $('#fuel i').style.width = fuel * 100 + '%'; $('#fuel').classList.toggle('low', fuel < .15);
+  // Vekt og belastning, glattet så tallene er lesbare.
+  const tons = n => (n / 1000).toLocaleString('nb-NO', { minimumFractionDigits: 1, maximumFractionDigits: 1 }), pay = active.payload;
+  hudStrain += (active.strain - hudStrain) * .12;
+  text('#weightTxt', `Vekt ${tons(active.baseMass + pay)} t, last ${tons(pay)} t`); text('#strainTxt', `Belastning ${Math.round(hudStrain * 100)} %`);
+  $('#strainBar i').style.width = hudStrain * 100 + '%'; $('#strainBar').classList.toggle('high', hudStrain > .9);
   const m = progress.mission(), bar = $('#mission .bar i');
   if (m) {
     const v = Math.min(m.goal, m.get(world));
