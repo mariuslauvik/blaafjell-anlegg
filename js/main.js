@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { N, CELL, HALF, DEPOT, GRAVEL, POCKET, VEIN, LEDGE, PLOT, clamp, lerp } from './world.js';
 import { Terrain } from './terrain.js';
 import { makeTextures } from './textures.js';
-import { Debris, Dust } from './debris.js';
+import { Dust } from './debris.js';
+import { Grains } from './grains.js';
 import { Landscape, makeSky } from './landscape.js';
 import { Nature } from './nature.js';
 import { Excavator, Truck, Dozer, Roller, Loader, useSoilMap, GEARS } from './machines.js';
@@ -82,7 +83,7 @@ const world = {
     } else { const i = terrain.index(x, z); if (!terrain.locked(i)) terrain.add(i, v / (CELL * CELL), ore / v, gravel / v); }
   },
 };
-const debris = new Debris(world, tex.soil), dust = new Dust(scene), trails = world.marks = new Marks(scene, terrain), fx = world.fx = new Fx(world, scene, dust, debris);
+const debris = world.grains = new Grains(world, tex.soil), dust = new Dust(scene), trails = world.marks = new Marks(scene, terrain), fx = world.fx = new Fx(world, scene, dust, debris);
 nature.onFell = () => { progress.earn(TIMBER); };
 nature.onLand = t => { feel.hit(.5 * Math.min(1, 40 / (10 + Math.hypot(t.x - active.x, t.z - active.z)))); for (let k = 0; k < 6; k++) dust.puff(t.x + Math.sin(t.dir) * k * 1.5 * t.size, t.y + .5, t.z + Math.cos(t.dir) * k * 1.5 * t.size, 2); };
 
@@ -128,7 +129,13 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyK') placeCharge();
   if (e.code === 'KeyX') { cam.cab = !cam.cab; cam.cyaw = cam.cpitch = 0; cam.touched = 9; world.say(cam.cab ? 'Førerhus. X bytter tilbake.' : 'Utvendig kamera.'); }
   if (e.code === 'KeyM') world.say(sound.toggle() ? 'Lyden er av.' : 'Lyden er på.');
-  if (e.code === 'KeyG' && active === world.dozer) { world.dozer.toggleGrade(); world.say(world.dozer.grade ? 'Autonivå på. Q og E endrer stigningen.' : 'Autonivå av.'); }
+  if (e.code === 'KeyG' && active === world.dozer) {
+    // På hustomta låses autonivået til høyden tomta skal ha, så det holder å kjøre fram og tilbake.
+    const d = world.dozer; d.toggleGrade();
+    const onPlot = !!d.grade && Math.abs(d.x - PLOT.x) < PLOT.half + 5 && Math.abs(d.z - PLOT.z) < PLOT.half + 5;
+    if (onPlot) Object.assign(d.grade, { y: site.level, s: 0, lock: true });
+    world.say(onPlot ? 'Autonivå låst til tomtas høyde. Kjør fram og tilbake til tomta er flat.' : d.grade ? 'Autonivå på. Q og E endrer stigningen.' : 'Autonivå av.');
+  }
   if (e.code === 'KeyF') fillGravel();
   if (e.code === 'KeyV') { active.gear = (active.gear + 1) % GEARS.length; world.say(`Fart: ${GEARS[active.gear][0].toLowerCase()}`); drawKeys(); dirtySave = true; }
   if (e.code === 'KeyR') { active.place(active.x, active.z, active.yaw); world.say('Maskinen er rettet opp.'); }
@@ -301,6 +308,9 @@ function drawHud() {
   const pay = active.payload, where = { excavator: 'I skuffa', loader: 'I skuffa', truck: 'På planet', dozer: 'Foran skjæret' }[active.key];
   text('#loadKg', where ? `${(Math.round(pay / 10) * 10).toLocaleString('nb-NO')} kg` : '');
   if (!where) text('#loadKg', active.name === 'Vals' ? 'Pakker' : '');
+  // Autonivå på bulldoseren vises som et tydelig merke: grønt når det er på.
+  const mode = $('#modeTxt'), doz = world.dozer; mode.hidden = active !== doz;
+  if (active === doz) { mode.classList.toggle('on', !!doz.grade); text('#modeTxt', doz.grade ? (doz.grade.lock ? 'Autonivå på · tomtenivå' : `Autonivå på · ${Math.round(doz.grade.s * 100)} %`) : 'Autonivå av · G'); }
   text('#weightTxt', `Totalvekt ${((active.baseMass + pay) / 1000).toLocaleString('nb-NO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} t`);
   const m = progress.mission(), bar = $('#mission .bar i');
   if (m) {
@@ -379,7 +389,7 @@ function drawMarks() {
     const d = Math.hypot(active.x - p.x, active.z - p.z);
     tmp.set(p.x, terrain.sample(p.x, p.z) + 6, p.z).project(camera);
     el.hidden = !show || tmp.z > 1 || Math.abs(tmp.x) > 1; if (el.hidden) continue;
-    const name = k === 'plot' ? `Hustomt: ${Math.round(plotNow * 100)} % flat. Planer den til 92 % og få ${kr(PLOT_PAY)}` : `${PLACES[k].name} ${Math.round(d)} m`;
+    const name = k === 'plot' ? `Hustomt: ${Math.round(plotNow * 100)} % flat. Kjør bulldoseren inn på tomta og trykk G. ${kr(PLOT_PAY)} ved 92 %` : `${PLACES[k].name} ${Math.round(d)} m`;
     if (el.textContent !== name) el.textContent = name;
     const half = el.offsetWidth / 2, x = clamp((tmp.x + 1) / 2 * innerWidth, half + 8, innerWidth - half - 8), top = x - half < 420 || x + half > innerWidth - 190 ? 240 : 50;
     el.style.transform = `translate(${x}px,${clamp((1 - tmp.y) / 2 * innerHeight, top, Math.max(top, innerHeight - 230))}px) translate(-50%,-100%)`;

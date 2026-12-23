@@ -19,7 +19,7 @@ export class Terrain {
   constructor() {
     const f = () => new Float32Array(COUNT);
     this.soil = f(); this.loose = f(); this.ore = f(); this.gravel = f();
-    this.grass = f(); this.pack = f(); this.first = f(); this.rock = f();
+    this.rut = f(); this.grass = f(); this.pack = f(); this.first = f(); this.rock = f();
     for (let i = 0; i < COUNT; i++) {
       const x = this.xOf(i), z = this.zOf(i), h = startHeight(x, z);
       this.soil[i] = this.first[i] = h;
@@ -107,6 +107,17 @@ export class Terrain {
     for (let k = 0; k < cells.length; k += 2) this.add(cells[k], v * cells[k + 1] / total / AREA, ore, gravel);
     pour(mix, newMix(), v);
     return v;
+  }
+  // Tunge hjul trykker spor i fast jord. Dybden følger hjultrykket: under 35 kN skjer ingenting, ved 150 kN blir sporet rundt 30 cm.
+  // Grus bærer bedre enn jord. Massen som trykkes ut, legger seg som en voll på hver side, og resten er pakket sammen.
+  wear(i, load, amount) {
+    if (this.locked(i) || this.loose[i] > .06 || this.soil[i] <= this.rock[i]) return;
+    const want = clamp((load - 35e3) / 115e3, 0, 1) * .32 * (1 - .65 * this.gravel[i]), dh = Math.min((want - this.rut[i]) * amount, .02);
+    if (dh < .0015) return;
+    const mix = newMix(), deep = this.rut[i] + dh; this.take(i, dh, mix);
+    const ore = mix.v ? mix.ore / mix.v : 0, gr = mix.v ? mix.gravel / mix.v : 0, out = (mix.v * .45 + mix.ore * .55) / AREA / 4;
+    for (const off of [1, -1, N, -N]) { const k = i + off; if (k >= 0 && k < COUNT && !this.locked(k)) this.add(k, out, ore, gr); }
+    this.rut[i] = deep; this.pack[i] = 1;
   }
   // Pakker løs masse til fast bunn. Løs masse synker litt sammen, så hjul og belter setter spor.
   press(i, amount) {

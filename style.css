@@ -64,6 +64,8 @@ kbd{font:600 14px/1 Barlow,sans-serif;padding:3px 6px;border-radius:4px;backgrou
 #fleet button{min-height:34px;padding:0 10px;font-size:14px;background:rgba(20,12,8,.72);backdrop-filter:blur(6px)}
 #cluster{display:flex;align-items:stretch;gap:0;background:linear-gradient(180deg,rgba(24,14,9,.82),rgba(14,8,5,.9));border-radius:14px 110px 110px 14px;box-shadow:0 8px 28px rgba(0,0,0,.5);backdrop-filter:blur(6px)}
 #fill{display:grid;align-content:center;gap:6px;padding:14px 12px 14px 20px;width:250px}
+#modeTxt{justify-self:start;padding:3px 10px;border-radius:10px;font:700 13px/1.4 var(--head);letter-spacing:.08em;text-transform:uppercase;background:rgba(255,246,234,.14);color:var(--dim)}
+#modeTxt.on{background:#3fae5a;color:#06210d}
 #machineName{font:700 15px/1 var(--head);letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
 #loadKg{font:700 30px/1 var(--head);font-variant-numeric:tabular-nums}
 #load{display:grid;grid-template-columns:1fr;gap:5px;font-size:13px;color:var(--dim)}#load .bar{height:8px}

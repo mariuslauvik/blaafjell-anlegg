@@ -1,66 +1,7 @@
-// Løsmasse i lufta: hver klump bærer et ekte volum og blir liggende der den lander.
+// Partikler for støv, røyk, ild og gnister. Klumpene av løs masse ligger i grains.js.
 import * as THREE from 'three';
-import { HALF } from './world.js';
-import { pour } from './terrain.js';
 
-const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), V = new THREE.Vector3(), S = new THREE.Vector3();
-const HIDE = new THREE.Matrix4().makeScale(0, 0, 0), COL = new THREE.Color();
-
-export class Debris {
-  constructor(world, map) {
-    const n = this.n = 2600; this.w = world; this.next = 0;
-    this.p = new Float32Array(n * 3); this.v = new Float32Array(n * 3); this.m = new Float32Array(n * 3); this.life = new Float32Array(n);
-    this.mesh = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ map, roughness: 1 }), n);
-    this.mesh.castShadow = true; this.mesh.frustumCulled = false; world.scene.add(this.mesh);
-    for (let i = 0; i < n; i++) { this.mesh.setMatrixAt(i, HIDE); this.mesh.setColorAt(i, COL.set(1, 1, 1)); }
-  }
-  free() {
-    for (let k = 0; k < this.n; k++) { const i = (this.next + k) % this.n; if (this.life[i] <= 0) { this.next = i + 1; return i; } }
-    return -1;
-  }
-  // Slipper vol m³ fra mix som klumper på omtrent pv m³ hver.
-  // burst > 0 kaster klumpene utover og opp med omtrent den farten, som ved en sprengning.
-  emit(mix, vol, pos, vel, spread = .3, pv = .02, burst = 0) {
-    vol = Math.min(vol, mix.v);
-    if (vol < 1e-5) return;
-    const k = Math.max(1, Math.round(vol / pv)), each = vol / k, part = { v: 0, ore: 0, gravel: 0 }, rnd = () => Math.random() - .5;
-    for (let j = 0; j < k; j++) {
-      part.v = part.ore = part.gravel = 0; pour(mix, part, each);
-      const i = this.free();
-      if (i < 0) { this.w.land(pos.x, pos.z, part.v, part.ore, part.gravel); continue; }
-      this.p.set([pos.x + rnd() * spread, pos.y + rnd() * spread * .5, pos.z + rnd() * spread], i * 3);
-      if (burst) { const a = Math.random() * 6.283, s = burst * (.25 + .75 * Math.random()), up = .35 + Math.random() * .9; this.v.set([Math.cos(a) * s, s * up, Math.sin(a) * s], i * 3); }
-      else this.v.set([vel.x + rnd() * .9, vel.y + rnd() * .6, vel.z + rnd() * .9], i * 3);
-      this.m.set([part.v, part.ore, part.gravel], i * 3); this.life[i] = 8;
-      const c = Math.random(), o = part.ore / part.v, g = part.gravel / part.v, b = .65 + Math.random() * .6;
-      c < o ? COL.setRGB(.03, .16, .62) : c < o + g ? COL.setRGB(.5, .5, .48) : COL.setRGB(.36, .15, .07);
-      this.mesh.setColorAt(i, COL.multiplyScalar(b));
-    }
-    this.mesh.instanceColor.needsUpdate = true;
-  }
-  update(dt) {
-    const { p, v, m, life, w } = this, t = w.t, bed = w.truck.bed, lim = HALF - 1; let any = false;
-    for (let i = 0; i < this.n; i++) {
-      if (life[i] <= 0) continue;
-      any = true;
-      const a = i * 3; life[i] -= dt; v[a + 1] -= 9.81 * dt;
-      const x = p[a] += v[a] * dt, y = p[a + 1] += v[a + 1] * dt, z = p[a + 2] += v[a + 2] * dt;
-      let done = bed.catch(x, y, z, m[a], m[a + 1], m[a + 2]);
-      if (!done && (Math.abs(x) > lim || Math.abs(z) > lim)) done = true;
-      if (!done && (y <= t.sample(x, z) + .03 || life[i] <= 0)) {
-        w.land(x, z, m[a], m[a + 1], m[a + 2]); done = true;
-        if (Math.random() < .2) w.dust(x, y + .2, z, .8 + Math.cbrt(m[a]) * 3);
-      }
-      if (done) { life[i] = 0; this.mesh.setMatrixAt(i, HIDE); continue; }
-      const r = Math.cbrt(m[a] * .24);
-      this.mesh.setMatrixAt(i, M.compose(V.set(x, y, z), Q.setFromEuler(E.set(i + life[i] * 4, i * 1.7, life[i] * 3)), S.setScalar(r)));
-    }
-    if (any || this.was) this.mesh.instanceMatrix.needsUpdate = true;
-    this.was = any;
-  }
-}
-
-// Partikler for støv, røyk, ild og gnister. Hver partikkel har egen farge, fart og levetid.
+// Hver partikkel har egen farge, fart og levetid.
 // add = 1 gir glødende partikler som legges oppå bildet, ellers dekker de som røyk.
 export class Dust {
   constructor(scene) {

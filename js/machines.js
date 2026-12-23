@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { HALF, clamp, lerp } from './world.js';
 import { newMix } from './terrain.js';
 import { Body, stepVehicle, GRAV } from './physics.js';
-import { Bed } from './bed.js';
+import { Bed } from './grains.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -244,7 +244,8 @@ class Machine {
       const i = t.index(w.P.x, w.P.z), soft = Math.min(1, t.loose[i] * 3) * (1 - t.pack[i]), moving = Math.abs(w.vf) > .15;
       w.grip = t.grip(w.P.x, w.P.z); w.rr = .025 + .22 * soft * (w.float ?? 1);
       if (w.mark) this.w.marks?.stamp(w, w.slipping ? .85 : .4 + .3 * soft);
-      t.press(i, dt * w.N / 3e4 * (moving || w.slipping ? 1 : .6));   // vekten presser bakken også når maskinen står stille
+      t.press(i, dt * w.N / 3e4 * (moving || w.slipping ? 1 : .6));
+      if (moving) t.wear(i, w.N, dt * Math.abs(w.vf) * 1.2);   // vekten presser bakken også når maskinen står stille
       if (w.slipping && Math.abs(w.thr) > .3) { spin++; if (Math.random() < .25) this.w.nature.spray(w.P.x, w.P.y + .15, w.P.z, 1, null, .4, 3); }
       if (moving && t.grass[i] < .5 && t.pack[i] < .95 && Math.random() < Math.abs(w.vf) * dt * .5) this.w.dust(w.P.x, w.P.y + .3, w.P.z, 1 + Math.abs(w.vf) * .15);
     }
@@ -466,12 +467,12 @@ export class Truck extends Machine {
       decal(wl, 'BLÅFJELL', 1.7, .36, s, s * 1.535, .55, 2.9); lean(wl.children.at(-1));
     }
     this.gate = new THREE.Group(); b.add(this.gate); this.flap = put(this.gate, slab(1.31, 1.61, 1, .08), YEL, 0, -.5, 0);
-    this.bed = new Bed(b, SOIL); this.setCap(10);
+    this.bed = new Bed(b); w.grains.attachBed(b, this.bed, () => this.tilt > .1); this.setCap(10);
     this.place(x, z, yaw);
   }
   // Større plan betyr høyere karmer.
   setCap(cap) {
-    const h = this.bed.wallH = cap / (this.bed.wd * this.bed.ln); this.cap = cap;
+    const h = this.bed.wallH = cap / (this.bed.wd * this.bed.ln); this.cap = cap; this.w.grains.resizeBed(this.bed);
     this.walls.scale.y = h; this.gate.position.set(0, h, -.06); this.flap.scale.y = h; this.flap.position.y = -h / 2;
   }
   get rimY() { return this.y + 1.65 + this.bed.wallH; }
@@ -491,19 +492,13 @@ export class Truck extends Machine {
     this.body.setMass(this.baseMass + this.payload);
   }
   after(dt) {
+    // Lasten er fysiske klumper som ligger i kassa. Når den tippes, sklir de ut av seg selv.
     this.bedG.rotation.x = -this.tilt; this.gate.rotation.x = this.tilt * 1.05; this.bedG.updateMatrixWorld(true);
-    const bed = this.bed; bed.frame();
-    bed.relax(dt, this.tilt > .1, (mix, local, vx, vz) => {
-      Vp.set(vx, 0, vz).applyQuaternion(this.bedG.getWorldQuaternion(new THREE.Quaternion())).add(this.body.vel);
-      this.w.pour(mix, mix.v, D.copy(local).applyMatrix4(this.bedG.matrixWorld), Vp, .25, .04);
-      if (Math.random() < .35) this.w.dust(D.x, D.y, D.z, 2);
-    });
-    bed.draw();
     this.frontG.rotation.y = this.steer;   // forvogna svinger om leddet og tar framhjulene med seg
     for (const [w, g] of this.vis) { g.position.y = w.at.y + this.comH - w.len; g.spin.rotation.x += (w.slipping && !w.braking ? w.thr * 9 : w.vf / w.r) * dt; }
   }
   save() { return { ...super.save(), bed: this.bed.save() }; }
-  restore(o) { super.restore(o); this.bed.load(o.bed); }
+  restore(o) { super.restore(o); this.w.grains.fillBed(this.bed, o.bed); }
 }
 
 export class Dozer extends Machine {
@@ -542,7 +537,7 @@ export class Dozer extends Machine {
     this.driveTracks(inp);
     if (inp.active) {
       this.bladeA = clamp(this.bladeA + (inp.angle ?? 0) * dt * .5, -.44, .44);   // opptil 25 grader til hver side
-      if (g) { g.s = clamp(g.s + inp.lift * dt * .12, -.4, .4); if (Math.abs(this.speed) < .1 && Math.abs(inp.steer) > .1) Object.assign(g, { x: this.x, z: this.z, y: this.planeY(this.x, this.z), yaw }); }
+      if (g) { if (!g.lock) g.s = clamp(g.s + inp.lift * dt * .12, -.4, .4); if (Math.abs(this.speed) < .1 && Math.abs(inp.steer) > .1) Object.assign(g, { x: this.x, z: this.z, y: this.planeY(this.x, this.z), yaw }); }
       else this.blade = clamp(this.blade + inp.lift * dt * .8, -.55, 1.3);
     }
     if (g) { this.point(0, 0, 2.85, C); // Står maskinen fast i for dypt kutt, løftes skjæret litt til den får tak igjen.
