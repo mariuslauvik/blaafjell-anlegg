@@ -18,7 +18,7 @@ export class Net {
   async hostGame(code) {
     const t = this.g.terrain, touch = t.touch.bind(t);
     t.touch = i => { if (this.guests.length) this.changed.add(i); touch(i); };   // rutene som endrer seg, samles opp og sendes
-    const join = send => { const gu = { send, uid: null, inp: null }; this.guests.push(gu); send(this.init()); this.g.say('En spiller ble med.'); return gu; };
+    const join = send => { const gu = { send, uid: null, inp: null, id: this.nextId = (this.nextId ?? 0) + 1 }; this.guests.push(gu); send({ ...this.init(), id: gu.id }); this.g.say('En spiller ble med.'); return gu; };
     const leave = gu => { this.guests = this.guests.filter(x => x !== gu); this.g.say('En spiller forlot spillet.'); };
     if (local(code)) {
       const ch = new BroadcastChannel('blaafjell-' + code); let gu = null;
@@ -32,13 +32,15 @@ export class Net {
   }
   init() {
     const t = this.g.terrain;
-    return { t: 'init', terrain: Object.fromEntries(FIELDS.map(k => [k, buf(t[k])])), nature: this.g.nature.save(), ...this.g.meta() };
+    return { t: 'init', terrain: Object.fromEntries(FIELDS.map(k => [k, buf(t[k])])), nature: this.g.nature.save(), m: this.g.machines().map(m => m.netState()), pl: this.players(), ...this.g.meta() };
   }
+  // Hvor alle spillerne er. Verten er nummer 0, gjestene får numre etter hvert som de kommer.
+  players() { return [{ id: 0, name: 'Vert', ...this.g.me() }, ...this.guests.filter(gu => gu.me).map(gu => ({ id: gu.id, name: 'Spiller ' + (gu.id + 1), ...gu.me }))]; }
   all(o) { for (const gu of this.guests) gu.send(o); }
   // Kalles av verten hvert bilde. Maskinene sendes 20 ganger i sekundet, terreng og last 10 ganger.
   tick(dt) {
     if (!this.host || !this.guests.length) return;
-    if ((this.acc += dt) >= .05) { this.acc = 0; this.all({ t: 's', m: this.g.machines().map(m => m.netState()), ...this.g.meta() }); }
+    if ((this.acc += dt) >= .05) { this.acc = 0; this.all({ t: 's', m: this.g.machines().map(m => m.netState()), pl: this.players(), ...this.g.meta() }); }
     if ((this.acc2 += dt) < .1) return;
     this.acc2 = 0;
     if (this.changed.size) {
@@ -51,7 +53,7 @@ export class Net {
     this.grainCount = a.length;
   }
   fromGuest(gu, m) {
-    if (m.t === 'i') { gu.uid = m.u; gu.inp = m.inp; gu.at = performance.now(); }
+    if (m.t === 'i') { gu.uid = m.u; gu.inp = m.inp; gu.me = m.me; gu.at = performance.now(); }
     else if (m.t === 'a') this.g.guestAct(m.code, m.u, m.at);
   }
   // Tastene til gjesten som sitter i denne maskinen, hvis noen gjør det.
@@ -74,7 +76,7 @@ export class Net {
   }
   fromHost(m) {
     const t = this.g.terrain;
-    if (m.t === 'init') { this.ready = true; this.g.applyInit({ ...m, terrain: Object.fromEntries(FIELDS.map(k => [k, view(Float32Array, m.terrain[k])])) }); }
+    if (m.t === 'init') { this.ready = true; this.id = m.id; this.g.applyInit({ ...m, terrain: Object.fromEntries(FIELDS.map(k => [k, view(Float32Array, m.terrain[k])])) }); }
     else if (!this.ready) return;
     else if (m.t === 's') this.g.applyState(m);
     else if (m.t === 'c') {
@@ -87,7 +89,7 @@ export class Net {
   sendInput(dt, uid, inp) {
     if (!this.ready || (this.sendAcc += dt) < .033) return;
     this.sendAcc = 0;
-    this.send({ t: 'i', u: uid, inp: { active: true, thr: inp.thr, steer: inp.steer, lift: inp.lift, angle: inp.angle ?? 0, dig: !!inp.dig, dump: !!inp.dump, aim: inp.aim ? { x: inp.aim.x, y: inp.aim.y, z: inp.aim.z } : null } });
+    this.send({ t: 'i', u: uid, me: this.g.me(), inp: { active: true, thr: inp.thr, steer: inp.steer, lift: inp.lift, angle: inp.angle ?? 0, dig: !!inp.dig, dump: !!inp.dump, aim: inp.aim ? { x: inp.aim.x, y: inp.aim.y, z: inp.aim.z } : null } });
   }
   act(code, uid, at) { if (this.ready) this.send({ t: 'a', code, u: uid, at }); }
 }

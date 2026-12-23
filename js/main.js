@@ -17,6 +17,7 @@ import { Fx } from './fx.js';
 import { Builds } from './builds.js';
 import { Person } from './person.js';
 import { Net } from './net.js';
+import { Others } from './others.js';
 
 const $ = s => document.querySelector(s);
 const kr = n => Math.round(n).toLocaleString('nb-NO') + ' kr';
@@ -161,6 +162,7 @@ let paused = false;
 const down = (...k) => k.some(c => keys.has(c));
 function select(i) {
   const m = world.machines[i]; if (!m || m === active) return;
+  const by = others.taken(m.uid); if (by) return world.say(`${by} sitter i ${m.name}.`);
   if (active === person) { person.root.visible = false; if (cam.dist < 12) cam.dist = 17; }
   active = m; cam.touched = 9; drawFleet(); drawKeys();
 }
@@ -186,7 +188,7 @@ addEventListener('keydown', e => {
   }
   if (/^Digit[1-9]$/.test(e.code)) select(+e.code[5] - 1);
   if (e.code === 'KeyP') toggleDealer();
-  if (e.code === 'Tab') select((world.machines.indexOf(active) + 1) % world.machines.length);
+  if (e.code === 'Tab') { const n = world.machines.length, a = world.machines.indexOf(active); for (let k = 1; k < n; k++) if (!others.taken(world.machines[(a + k) % n].uid)) { select((a + k) % n); break; } }
   if (e.code === 'KeyB') toggleShop();
   if (e.code === 'KeyO') toggleJobs();
   if (e.code === 'KeyT') refuel();
@@ -572,6 +574,7 @@ function drawMap() {
   const dot = (p, col, r) => { mapCtx.fillStyle = col; mapCtx.beginPath(); mapCtx.arc((p.x + HALF) / HALF / 2 * MAP, (p.z + HALF) / HALF / 2 * MAP, r, 0, 7); mapCtx.fill(); };
   for (const p of [POCKET, VEIN]) dot(p, '#2f7bff', 5); dot(DEPOT, '#fff', 4);
   for (const m of world.machines) dot(m, m === active ? '#ffe04a' : '#2a1408', m === active ? 4 : 3);
+  for (const o of others.list.values()) dot(o.at, o.col, 5);
 }
 
 /* ---------- Lagring ---------- */
@@ -626,14 +629,21 @@ window.claude?.hot?.snapshot?.(() => { store(); return {}; });
 let siteNow = 0, slow = 0, saveIn = 15, time = 0;
 /* ---------- Flerspiller ---------- */
 let fleetSig = '';
+const others = new Others(world, scene);
 const net = new Net({
+  me: () => ({ u: active === person ? null : active.uid, p: [active.x, active.y, active.z].map(v => Math.round(v * 100) / 100), yaw: active.yaw, sp: active === person ? person.speed : 0 }),
   terrain, nature, grains: debris, machines: () => world.machines, say: t => world.say(t),
   // Det gjesten trenger av firmaet: konto, nivå, oppgraderinger og maskinpark.
   meta: () => ({ money: Math.round(progress.money), rank: progress.rank, xp: Math.round(progress.xp), level: { ...progress.level }, fleet: progress.fleet.map(u => ({ ...u })), built: progress.sites.map(s => s.stage) }),
   applyInit(m) {
     terrain.load(m.terrain); nature.load(m.nature); this.applyState(m); land.update((i, h) => nature.cellChanged(i, h)); nature.drawCrystals();
     document.body.classList.remove('intro'); playing = true; sound.start(); moveCamera(0, true); drawMap(); drawKeys(); canvas.focus();
-    world.say('Du er med. Velg en ledig maskin med talltastene.');
+    // Gjesten begynner i en ledig maskin. Er alle opptatt, begynner den til fots ved siden av verten.
+    if (active !== person && others.taken(active.uid)) {
+      const free = world.machines.findIndex(q => !others.taken(q.uid));
+      if (free >= 0) select(free); else onFoot();
+    }
+    moveCamera(0, true); world.say('Du er med. De andre spillerne har navneskilt over seg.');
   },
   applyState(m) {
     progress.money = m.money; progress.rank = m.rank; progress.xp = m.xp; Object.assign(progress.level, m.level); m.built.forEach((st, i) => { progress.sites[i].stage = st; });
@@ -643,6 +653,7 @@ const net = new Net({
       if (seated && active === person) { person.root.visible = false; active = world.machines[0]; cam.dist = 19; }
       drawFleet(); drawKeys();
     }
+    if (m.pl) others.set(m.pl.filter(p => p.id !== net.id));
     for (const q of m.m ?? []) world.machines.find(x => x.uid === q.u)?.netApply(q);
   },
   // Taster gjesten trykker, som verten utfører på gjestens maskin.
@@ -661,16 +672,22 @@ const net = new Net({
 function guestStep(dt) {
   const inp = readInput(); net.sendInput(dt, active === person ? null : active.uid, inp);
   for (const m of world.machines) m.netStep(dt);
+  others.update(dt, active);
   if (active === person) person.step(dt, inp, cam.yaw, down('ShiftLeft', 'ShiftRight'));
   dust.update(dt); land.update((i, h) => nature.cellChanged(i, h));
   if (said.left > 0 && (said.left -= dt) <= 0) $('#msg').classList.remove('on');
   feel.update(dt);
   if ((slow += dt) > .7) { slow = 0; drawMap(); nature.drawCrystals(); }
 }
+// En skjult fane får ikke tegne, og da ville verdenen stoppet for gjestene. En egen tråd holder takten så lenge vertens fane er skjult.
+function keepAlive() {
+  const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 33)']))); let t0 = 0;
+  w.onmessage = () => { const now = performance.now(); if (document.hidden && playing && net.host) { const dt = Math.min(.05, (now - (t0 || now - 33)) / 1000); daylight(dt); step(dt); last = 0; } t0 = now; };
+}
 function mpInfo(t) { $('#mpInfo').textContent = t; }
 async function mpHost(code = Array.from({ length: 5 }, () => 'abcdefghjkmnpqrstuvwxyz23456789'[Math.random() * 31 | 0]).join('')) {
   if (net.mode) return; mpInfo('Kobler til …');
-  try { await net.hostGame(code); mpInfo(`Du er vert. Koden er ${code.toUpperCase()}. Lenke til den som skal bli med: ${['localhost', '127.0.0.1'].includes(location.hostname) ? 'https://mariuslauvik.github.io/blaafjell-anlegg/' : location.origin + location.pathname}?bli=${code}`); $('#mpHost').disabled = $('#mpJoin').disabled = true; }
+  try { await net.hostGame(code); keepAlive(); mpInfo(`Du er vert. Koden er ${code.toUpperCase()}. Lenke til den som skal bli med: ${['localhost', '127.0.0.1'].includes(location.hostname) ? 'https://mariuslauvik.github.io/blaafjell-anlegg/' : location.origin + location.pathname}?bli=${code}`); $('#mpHost').disabled = $('#mpJoin').disabled = true; }
   catch (e) { mpInfo('Fikk ikke startet: ' + (e.message ?? e.type ?? e)); }
 }
 async function mpJoin(code) {
@@ -718,6 +735,7 @@ function step(dt) {
     slow = 0; drawMap(); nature.drawCrystals(); if (!$('#shop').hidden) drawShop(); if (!$('#jobs').hidden) drawJobs(); if (!$('#dealer').hidden) drawDealer();
     { const c = curSite(); if (c && c.st.stage === 0) { siteNow = siteShare(terrain, c, c.level); if (progress.siteFlat(c.i, siteNow)) sound.chime(); } }
   }
+  if (net.host) { others.set(net.players().slice(1)); others.update(dt, active); }
   net.tick(dt);
   dirtySave = true;
   if ((saveIn -= dt) < 0) { saveIn = 15; store(); }
@@ -739,7 +757,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (last) adapt(now - last);
   const dt = Math.min(.05, (now - last) / 1000 || .016); last = now; time += dt;
-  if (paused) { if (readPad()?.hit(9)) togglePause(false); render(); return; }
+  if (paused) { if (readPad()?.hit(9)) togglePause(false); if (net.mode && playing) { daylight(dt); step(dt); } render(); return; }   // i flerspiller går verdenen videre bak menyen
   daylight(playing ? dt : 0);
   if (playing) { step(dt); moveCamera(dt); camHome.copy(camera.position); feel.shake(); drawHud(); drawMarks(); render(); camera.position.copy(camHome); return; } else introCamera(time);
   render();
@@ -778,7 +796,7 @@ fresh.onclick = async () => {
   if (fresh.dataset.sure) { await clearGame(); location.reload(); } else { fresh.dataset.sure = 1; fresh.textContent = 'Slett alt og begynn på nytt?'; }
 };
 $('#touch').hidden = matchMedia('(any-pointer: fine)').matches;
-window.blaafjell = { net, world, progress, terrain, cam, camera, step, render, keys, mouse, select, moveCamera, scene, debris, nature, detail: () => detail, drawHud, drawMarks, renderer, post, sound, feel, setClock: v => { clockT = v; } };   // for feilsøking i konsollen
+window.blaafjell = { net, others, world, progress, terrain, cam, camera, step, render, keys, mouse, select, moveCamera, scene, debris, nature, detail: () => detail, drawHud, drawMarks, renderer, post, sound, feel, setClock: v => { clockT = v; } };   // for feilsøking i konsollen
 // ?bli=kode i adressen kobler rett til en vert, og ?vert=kode starter som vert med den koden.
 { const q = new URLSearchParams(location.search); if (q.get('bli')) mpJoin(q.get('bli')); else if (q.get('vert')) mpHost(q.get('vert')); }
 requestAnimationFrame(frame);
