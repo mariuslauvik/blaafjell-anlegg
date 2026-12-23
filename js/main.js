@@ -5,7 +5,7 @@ import { makeTextures } from './textures.js';
 import { Debris, Dust } from './debris.js';
 import { Landscape, makeSky } from './landscape.js';
 import { Nature } from './nature.js';
-import { Excavator, Truck, Dozer, Roller, useSoilMap, GEARS } from './machines.js';
+import { Excavator, Truck, Dozer, Roller, Loader, useSoilMap, GEARS } from './machines.js';
 import { buildSite, SHED } from './site.js';
 import { Progress, UPGRADES, MISSIONS, RANKS, FUEL, PLOT_PAY, plotShare, saleValue, jobText, jobUnit, jobDone } from './progress.js';
 import { Sound } from './sound.js';
@@ -98,6 +98,7 @@ function applyUpgrades() {
   world.truck.fmaxAll = 105e3 * progress.value('engine') / 100; world.truck.vtop = 9.5 * (1 + progress.level.engine * .12);
   world.dozer.bladeW = progress.value('blade');
   if (progress.level.roller && !world.roller) { world.roller = new Roller(world, -58, 60, 2.4); world.machines.push(world.roller); drawFleet(); }
+  if (progress.level.loader && !world.loader) { world.loader = new Loader(world, -64, 55, 2.4); world.machines.push(world.loader); drawFleet(); }
   world.excavator.hyd = progress.value('hydraulics') / 100;
   for (const m of world.machines) { const full = m.fuel >= m.tank - .5; m.tank = progress.value('tank') * (m === world.truck ? 1.4 : 1); if (full) m.fuel = m.tank; }
 }
@@ -118,7 +119,7 @@ addEventListener('keydown', e => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
-  if (/^Digit[1-4]$/.test(e.code)) select(+e.code[5] - 1);
+  if (/^Digit[1-5]$/.test(e.code)) select(+e.code[5] - 1);
   if (e.code === 'Tab') select((world.machines.indexOf(active) + 1) % world.machines.length);
   if (e.code === 'KeyB') toggleShop();
   if (e.code === 'KeyO') toggleJobs();
@@ -276,6 +277,7 @@ const HELP = {
   truck: [['W A S D', 'kjør'], ['Mellomrom', 'tipp'], ['F', 'fyll grus ved lageret']],
   dozer: [['W A S D', 'kjør'], ['Q E', 'skjær ned og opp'], ['Z C', 'vinkle skjæret'], ['G', 'autonivå']],
   roller: [['W A S D', 'kjør og pakk veien']],
+  loader: [['W A S D', 'kjør inn i massen'], ['Q E', 'senk og løft skuffa'], ['Mellomrom', 'tøm']],
 };
 const COMMON = [['X', 'førerhus'], ['K', 'dynamitt'], ['T', 'fyll diesel'], ['O', 'kontrakter'], ['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd'], ['Esc', 'pause']];
 function drawKeys() { $('#keys').innerHTML = [...HELP[active.key], ['V', `fart: ${GEARS[active.gear][0].toLowerCase()}`], ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; '); }
@@ -293,7 +295,7 @@ function drawHud() {
   text('#speed', `${Math.round(Math.abs(active.speed) * 3.6)} km/t`); text('#gearTxt', GEARS[active.gear][0]); text('#fuelTxt', `Diesel ${Math.round(active.fuel)} l`);
   $('#fuel i').style.width = fuel * 100 + '%'; $('#fuel').classList.toggle('low', fuel < .15);
   // Lasten akkurat nå i kilo: i skuffa, på planet eller foran skjæret.
-  const pay = active.payload, where = { excavator: 'I skuffa', truck: 'På planet', dozer: 'Foran skjæret' }[active.key];
+  const pay = active.payload, where = { excavator: 'I skuffa', loader: 'I skuffa', truck: 'På planet', dozer: 'Foran skjæret' }[active.key];
   text('#loadKg', where ? `${where}: ${(Math.round(pay / 10) * 10).toLocaleString('nb-NO')} kg` : '');
   text('#weightTxt', `Totalvekt ${((active.baseMass + pay) / 1000).toLocaleString('nb-NO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} t`);
   const m = progress.mission(), bar = $('#mission .bar i');
@@ -302,12 +304,12 @@ function drawHud() {
     text('#mission h2', m.title); text('#mission p', m.text); bar.style.width = v / m.goal * 100 + '%';
     text('#mission small', (m.unit ? `${m.unit === 'trær' ? v : m3(v)} av ${m.goal.toLocaleString('nb-NO')} ${m.unit}. ` : '') + `Betaler ${kr(m.pay)}`);
   } else { text('#mission h2', 'Blåfjell er i drift'); text('#mission p', 'Alle oppdrag er løst. Bygg videre så lenge du vil.'); bar.style.width = '100%'; text('#mission small', `Levert ${m3(world.stats.ore)} m³ malm`); }
-  const bed = world.truck.bed, d = world.dozer, has = active.key === 'excavator' || active.key === 'truck';
+  const bed = world.truck.bed, d = world.dozer, has = active.key === 'excavator' || active.key === 'truck' || active.key === 'loader';
   const v = active === world.truck ? bed.volume : active.load.v, ore = active === world.truck ? bed.oreVolume : active.load.ore;
   $('#load .bar').hidden = !has;
   if (has) { $('#load i').style.width = Math.min(100, v / active.cap * 100) + '%'; $('#load b').style.width = Math.min(100, ore / active.cap * 100) + '%'; text('#load span', `${m3(v)} av ${m3(active.cap)} m³, ${m3(ore)} malm`); }
   else if (active === d) text('#load span', (d.grade ? `Autonivå, stigning ${Math.round(d.grade.s * 100)} %` : `Skjær ${Math.round(d.blade * 100)} cm over beltene`) + (Math.abs(d.bladeA) > .02 ? `, vinklet ${Math.round(Math.abs(d.bladeA) * 57.3)}° mot ${d.bladeA > 0 ? 'venstre' : 'høyre'}` : ''));
-  else text('#load span', 'Kjør over løs masse til den er hard');
+  else if (active.key === 'roller') text('#load span', 'Kjør over løs masse til den er hard');
 }
 function drawShop() {
   $('#shop ul').innerHTML = UPGRADES.map(u => {
@@ -356,7 +358,7 @@ $('#allKeys').innerHTML = [['W A S D', 'kjør'], ['Mus', 'sikt og grav'], ['Mell
   ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; ') + '<br>Håndkontroll: venstre spak kjører, avtrekkerne er gass og revers, høyre spak sikter eller dreier kameraet. A graver, B tømmer, Y bytter maskin, X bytter fart.';
 $('#shop ul').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !progress.buy(b.dataset.id)) return;
-  applyUpgrades(); drawShop(); sound.chime(); world.say(b.dataset.id === 'roller' ? 'Valsen står klar nede ved mottaket.' : 'Montert og klar.');
+  applyUpgrades(); drawShop(); sound.chime(); world.say(b.dataset.id === 'roller' ? 'Valsen står klar nede ved mottaket.' : b.dataset.id === 'loader' ? 'Hjullasteren står klar nede ved mottaket.' : 'Montert og klar.');
 });
 
 /* Merker i verden */
@@ -407,7 +409,7 @@ function restore(o) {
   if (o.progress.xp == null) progress.earn(0, (o.stats.earned || 0) / 100);   // eldre lagring: firmanivået regnes ut fra det som er tjent
   applyUpgrades();
   terrain.load(o.terrain); nature.load(o.nature); land.update((i, h) => nature.cellChanged(i, h)); nature.drawCrystals();
-  o.machines.forEach((m, i) => world.machines[i]?.restore(m));
+  o.machines.forEach((m, i) => (world.machines.find(x => x.key === m.key) ?? world.machines[i])?.restore(m));   // eldre lagringer har ikke navn på maskinene
 }
 addEventListener('pagehide', store); document.addEventListener('visibilitychange', () => { if (document.hidden) store(); });
 window.claude?.hot?.snapshot?.(() => { store(); return {}; });

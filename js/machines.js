@@ -39,7 +39,7 @@ function worn(m, chip, wear, dirt) {
 const YEL = worn(mat(0xe9a20a, .36, .25), 0x54402f, 1, .9), DARK = worn(mat(0x25282c, .55, .45), 0x6f7377, .7, 1), STEEL = worn(mat(0x9a9da0, .32, .9), 0x9a9da0, 0, .85);
 const ROD = mat(0xe6e8ea, .1, 1), DRUM = mat(0xa9acae, .45, .55);
 const GLASS = mat(0x0b181d, .04, .95, { envMapIntensity: 1.6 }), TYRE = worn(mat(0x111112, .92, 0, { side: THREE.DoubleSide }), 0x111112, 0, 1);
-const AMBER = mat(0xff8a00, .25, 0, { emissive: 0xff6a00, emissiveIntensity: 1.8 }), RED = mat(0xb01208, .3, 0, { emissive: 0xa00c04, emissiveIntensity: .9 });
+const ORANGE = mat(0xf2671a, .45, .2), AMBER = mat(0xff8a00, .25, 0, { emissive: 0xff6a00, emissiveIntensity: 1.8 }), RED = mat(0xb01208, .3, 0, { emissive: 0xa00c04, emissiveIntensity: .9 });
 function paint(w, h, draw, o) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
@@ -288,7 +288,7 @@ class Machine {
     return f > strength;
   }
   after() {}
-  save() { return { p: this.body.pos.toArray(), q: this.body.quat.toArray(), load: { ...this.load }, gear: this.gear, fuel: this.fuel }; }
+  save() { return { p: this.body.pos.toArray(), q: this.body.quat.toArray(), key: this.key, load: { ...this.load }, gear: this.gear, fuel: this.fuel }; }
   restore(o) {
     const b = this.body; b.pos.fromArray(o.p); b.quat.fromArray(o.q).normalize(); b.inv.copy(b.quat).invert(); b.vel.set(0, 0, 0); b.ang.set(0, 0, 0);
     Object.assign(this.load, o.load); this.gear = o.gear ?? 2; this.fuel = o.fuel ?? this.tank; this.px = b.pos.x; this.pz = b.pos.z; this.pose();
@@ -418,36 +418,48 @@ export class Truck extends Machine {
       const wh = this.addWheel(s * 1.15, z, R, { ...o, steers }); wh.mark = .6; wh.float = .45;   // brede dekk synker lite i løs masse
       this.vis.push([wh, steers ? wheel(f, R, .6, s * 1.15, R, z - HINGE) : wheel(m, R, .6, s * 1.15, R, z)]);
     }
-    this.ball(0, 1.8, 2.5, 1.45); this.ball(0, 1.7, 0, 1.45); this.ball(0, 1.7, -2.6, 1.45);
-    // Bakvogn: ramme, boggi og ledd.
+    this.ball(0, 1.8, 2.9, 1.5); this.ball(0, 1.7, 0, 1.45); this.ball(0, 1.7, -2.6, 1.45);
+    // Bakvogn: ramme, boggi, ledd og tippsylindre.
     box(m, DARK, 1.0, .34, 5.1, 0, 1.2, -1.45); put(m, new THREE.CylinderGeometry(.3, .3, .8, 18), STEEL, 0, 1.25, HINGE);
-    for (const s of [-1, 1]) { box(m, DARK, .16, .3, 2.2, s * .62, .9, -2.05); put(m, new THREE.CylinderGeometry(.07, .07, 1.3, 10).rotateX(Math.PI / 2), ROD, s * .45, 1.3, HINGE - .1); }
-    put(m, new THREE.CylinderGeometry(.3, .3, 1.0, 16).rotateX(Math.PI / 2), STEEL, .95, 1.15, .2);
-    box(m, STRIPE, 1.9, .2, .08, 0, 1.12, -4.02);
-    for (const s of [-1, 1]) { box(m, RED, .22, .16, .06, s * 1.1, 1.12, -4.02); box(m, DARK, .62, .5, .04, s * 1.15, .95, -3.62); }
-    // Forvogn: motor, hytte og framaksel. Hele forvogna dreier om leddet.
-    box(f, DARK, 1.0, .34, 2.9, 0, 1.2, 1.4); box(f, DARK, 2.3, .32, .3, 0, 1.25, 2.98);
-    prof(f, YEL, [[.3, 1.45], [.3, 3.3], [1.45, 3.3], [1.75, 2.55], [1.75, 1.45]], 1.9);
-    prof(f, YEL, [[1.7, 1.45], [1.7, 2.45], [2.55, 2.35], [2.95, 2.0], [2.95, 1.45]], 2.05);
-    prof(f, GLASS, [[1.44, 3.26], [1.72, 2.58], [1.77, 2.6], [1.49, 3.28]], 1.6, 0, .01);
-    box(f, GLASS, 1.94, .62, .8, 0, 2.85, .95); box(f, GLASS, 1.5, .6, .04, 0, 2.85, .29);
-    box(f, DARK, 1.5, .55, .06, 0, 1.95, 2.99);
-    for (let i = 0; i < 4; i++) box(f, STEEL, 1.3, .035, .04, 0, 1.77 + i * .11, 3.03);
-    box(f, DARK, 2.0, .05, .4, 0, 3.4, 1.45); beacon(f, .55, 3.4, .9);
-    cyl(f, STEEL, .09, 1.5, -.82, 3.0, .12); box(f, DARK, .24, .5, .5, -.82, 1.9, .12);
     for (const s of [-1, 1]) {
-      box(f, LAMP, .3, .18, .06, s * .82, 1.75, 2.99); box(f, DARK, .7, .08, 1.9, s * 1.15, 1.66, 1.35); box(f, DARK, .08, .34, .2, s * 1.04, 2.8, 1.6);
-      box(f, DARK, .3, .05, .5, s * 1.0, 1.0, .62); decal(f, 'BLÅFJELL 35', 1.15, .28, s, s * 1.025, 1.95, 2.2);
+      box(m, DARK, .16, .3, 2.2, s * .62, .9, -2.05); put(m, new THREE.CylinderGeometry(.07, .07, 1.3, 10).rotateX(Math.PI / 2), ROD, s * .45, 1.3, HINGE - .1);
+      put(m, new THREE.CylinderGeometry(.09, .09, 1.5, 12).rotateX(.95), DARK, s * .78, 1.45, -.35); put(m, new THREE.CylinderGeometry(.055, .055, 1.2, 10).rotateX(.95), ROD, s * .78, 1.95, .35);
+      box(m, RED, .22, .16, .06, s * 1.1, 1.12, -4.02); box(m, DARK, .62, .5, .04, s * 1.15, .95, -3.62); box(m, YEL, .66, .08, 3.0, s * 1.15, 1.6, -2.05);
     }
-    this.cabin = { obj: f, pos: [0, 2.9, .95] };
-    // Lasteplanet er hengslet bakerst.
+    box(m, STRIPE, 1.9, .2, .08, 0, 1.12, -4.02);
+    // Forvogn: lang, skrå panser foran hytta, slik en leddumper har. Hele forvogna dreier om leddet.
+    box(f, DARK, 1.0, .34, 3.3, 0, 1.2, 1.6);
+    prof(f, YEL, [[1.05, 1.45], [1.05, 2.5], [2.25, 2.36], [3.25, 1.92], [3.32, 1.45]], 1.7);
+    prof(f, DARK, [[1.1, 2.52], [2.25, 2.38], [3.2, 1.96], [3.24, 2.04], [2.27, 2.46], [1.1, 2.6]], 1.36, 0, .01);
+    box(f, DARK, 1.4, .42, .06, 0, 1.74, 3.36); for (let i = 0; i < 3; i++) box(f, STEEL, 1.2, .035, .04, 0, 1.62 + i * .12, 3.4);
+    box(f, YEL, 2.5, .28, .36, 0, 1.22, 3.3); box(f, DARK, 1.5, .16, .1, 0, 1.22, 3.5);
+    // Hytta står midt på, med rekkverk og gangbane på begge sider.
+    prof(f, YEL, [[-.2, 1.45], [-.2, 3.25], [.9, 3.25], [1.18, 2.5], [1.18, 1.45]], 1.5);
+    prof(f, GLASS, [[.88, 3.2], [1.15, 2.5], [1.2, 2.52], [.93, 3.22]], 1.3, 0, .01);
+    box(f, GLASS, 1.54, .6, .75, 0, 2.82, .42); box(f, GLASS, 1.2, .6, .04, 0, 2.82, -.21); box(f, DARK, 1.62, .07, 1.25, 0, 3.32, .38);
+    beacon(f, -.5, 3.36, 0); cyl(f, DARK, .09, 1.3, .55, 2.95, -.34);
+    for (const s of [-1, 1]) {
+      box(f, LAMP, .26, .14, .06, s * .5, 3.13, .97); box(f, LAMP, .26, .16, .06, s * .9, 1.6, 3.47); box(f, AMBER, .12, .12, .06, s * 1.15, 1.6, 3.45);
+      box(f, YEL, .66, .1, 2.0, s * 1.15, 1.68, 1.35); prof(f, YEL, [[2.3, 1.73], [2.3, 1.63], [2.75, 1.25], [2.85, 1.3]], .66, s * 1.15, .01);
+      box(f, DARK, .5, .06, 1.3, s * 1.02, 1.76, .45);
+      for (const z of [-.15, .5, 1.1]) cyl(f, ORANGE, .03, .9, s * 1.25, 2.24, z);
+      box(f, ORANGE, .05, .05, 1.3, s * 1.25, 2.7, .47); box(f, ORANGE, .05, .05, 1.3, s * 1.25, 2.3, .47);
+      box(f, DARK, .08, .34, .2, s * .86, 2.85, 1.25); decal(f, 'BLÅFJELL A60', 1.3, .26, s, s * .85, 2.02, 2.05);
+    }
+    this.cabin = { obj: f, pos: [0, 2.85, .62] };
+    // Kassa er traulformet: skrå sider, høy frontvegg og en skjerm som går fram over hytta. Hengslet bakerst.
     const b = this.bedG = new THREE.Group(); b.position.set(0, 1.57, -3.75); m.add(b);
     box(b, YEL, 2.72, .1, 4.72, 0, -.05, 2.3);
     for (const z of [.6, 1.7, 2.8, 3.9]) box(b, DARK, 2.5, .14, .12, 0, -.16, z);
+    box(b, YEL, 3.2, 1.95, .1, 0, .93, 4.66); box(b, YEL, 3.2, .09, 1.15, 0, 1.97, 5.18).rotation.x = -.1; box(b, DARK, 3.24, .12, .12, 0, 2.02, 5.74);
     const wl = this.walls = new THREE.Group(); b.add(wl);
-    for (const s of [-1, 1]) { box(wl, YEL, .1, 1, 4.72, s * 1.31, .5, 2.3); for (const z of [.5, 1.6, 2.7, 3.8]) box(wl, DARK, .06, 1, .12, s * 1.38, .5, z); }
-    box(wl, YEL, 2.72, 1.3, .1, 0, .65, 4.66); box(wl, YEL, 2.72, .08, .5, 0, 1.3, 4.9);
-    this.gate = new THREE.Group(); b.add(this.gate); this.flap = box(this.gate, YEL, 2.6, 1, .08, 0, -.5, 0);
+    for (const s of [-1, 1]) {
+      const lean = o => { o.rotation.z = -s * .3; return o; };
+      lean(box(wl, YEL, .1, 1.08, 4.72, s * 1.46, .5, 2.3)); lean(box(wl, DARK, .14, .1, 4.76, s * 1.62, 1.0, 2.3));
+      for (const z of [.5, 1.6, 2.7, 3.8]) lean(box(wl, DARK, .06, 1.02, .12, s * 1.53, .5, z));
+      decal(wl, 'BLÅFJELL', 1.7, .36, s, s * 1.535, .55, 2.9); lean(wl.children.at(-1));
+    }
+    this.gate = new THREE.Group(); b.add(this.gate); this.flap = box(this.gate, YEL, 2.7, 1, .08, 0, -.5, 0);
     this.bed = new Bed(b, SOIL); this.setCap(10);
     this.place(x, z, yaw);
   }
@@ -598,5 +610,80 @@ export class Roller extends Machine {
     this.yoke.rotation.y = this.steer; this.yoke.position.y = this.front[0].at.y + this.comH - this.front[0].len;
     this.drum.rotation.x += this.front[0].vf / .78 * dt;
     for (const [w, g] of this.rear) { g.position.y = w.at.y + this.comH - w.len; g.spin.rotation.x += w.vf / w.r * dt; }
+  }
+}
+
+// Hjullaster: rammestyrt, med en bred skuff foran som fyller seg når den kjøres inn i løs masse, og tømmer over karmen på dumperen.
+export class Loader extends Machine {
+  constructor(w, x, z, yaw) {
+    super(w, { mass: 16000, box: [2.7, 2.6, 6.2], comH: 1.05, clear: .6, top: 3.4 });
+    Object.assign(this, { name: 'Hjullaster', key: 'loader', cap: 3.5, lift: .15, open: 0, vtop: 7, work: 0 });
+    const o = { n: 4, freq: 3, zeta: .65, rest: .32, fmax: 30e3, vmax: 7, muL: 1.15, maxK: 8 }, m = this.model, R = .82, HINGE = .2;
+    const f = this.frontG = new THREE.Group(); f.position.z = HINGE; m.add(f);
+    this.vis = [];
+    for (const [z, steers] of [[1.6, true], [-1.6, false]]) for (const s of [1, -1]) {
+      const wh = this.addWheel(s * 1.12, z, R, { ...o, steers }); wh.mark = .62; wh.float = .5;
+      this.vis.push([wh, steers ? wheel(f, R, .62, s * 1.12, R, z - HINGE) : wheel(m, R, .62, s * 1.12, R, z)]);
+    }
+    this.ball(0, 1.7, 1.5, 1.4); this.ball(0, 1.7, -1.4, 1.45);
+    // Bakvogn: motor, hytte og motvekt.
+    box(m, DARK, 1.1, .4, 3.4, 0, 1.2, -1.45); put(m, new THREE.CylinderGeometry(.3, .3, .8, 18), STEEL, 0, 1.25, HINGE);
+    prof(m, YEL, [[-3.2, 1.4], [-3.25, 2.2], [-2.9, 2.5], [-1.0, 2.55], [-.9, 1.4]], 2.1);
+    prof(m, DARK, [[-3.3, 1.2], [-3.38, 1.9], [-3.2, 2.15], [-3.1, 1.2]], 2.2); box(m, STRIPE, 1.8, .18, .08, 0, 1.45, -3.42);
+    prof(m, YEL, [[-1.0, 1.5], [-1.0, 3.35], [.15, 3.35], [.45, 2.55], [.45, 1.5]], 1.5);
+    prof(m, GLASS, [[.13, 3.3], [.42, 2.55], [.47, 2.57], [.18, 3.32]], 1.3, 0, .01);
+    box(m, GLASS, 1.54, .62, .8, 0, 2.85, -.35); box(m, GLASS, 1.2, .6, .04, 0, 2.85, -1.01); box(m, DARK, 1.62, .07, 1.3, 0, 3.42, -.3);
+    beacon(m, -.5, 3.46, -.6); cyl(m, DARK, .09, 1.1, .6, 3.0, -1.9);
+    for (const s of [-1, 1]) {
+      box(m, YEL, .66, .1, 2.0, s * 1.12, 1.74, -1.6); box(m, RED, .2, .14, .06, s * .9, 1.75, -3.4); box(m, LAMP, .24, .14, .06, s * .5, 3.2, .22);
+      decal(m, 'BLÅFJELL L90', 1.5, .3, s, s * 1.055, 2.0, -2.0);
+      for (const z of [-1.0, -.3]) cyl(m, ORANGE, .03, .8, s * 1.0, 2.1, z);
+    }
+    this.cabin = { obj: m, pos: [0, 2.9, -.3] };
+    // Forvogn: framaksel, løftearmer og skuff. Armene dreier om et punkt høyt på forvogna.
+    box(f, DARK, 1.2, .5, 2.3, 0, 1.25, 1.3); prof(f, YEL, [[.3, 1.4], [.3, 2.3], [1.0, 2.45], [1.9, 1.9], [1.9, 1.4]], 1.3);
+    for (const s of [-1, 1]) box(f, YEL, .66, .1, 2.0, s * 1.12, 1.74, 1.4);
+    const arm = this.arm = new THREE.Group(); arm.position.set(0, 2.25, .9); f.add(arm);
+    for (const s of [-1, 1]) { prof(arm, YEL, [[-.15, -.16], [1.5, .12], [2.75, -.2], [2.85, 0], [2.75, .2], [1.5, .46], [-.15, .16]], .2, s * .78); put(arm, new THREE.CylinderGeometry(.08, .08, 1.5, 10).rotateX(1.15), ROD, s * .5, -.25, .9); }
+    put(arm, new THREE.CylinderGeometry(.07, .07, 1.7, 10).rotateZ(Math.PI / 2), STEEL, 0, 0, 2.75);
+    const k = this.bucket = new THREE.Group(); k.position.set(0, 0, 2.75); arm.add(k); k.userData.dirty = true;
+    const side = [[-.1, .55], [.25, .6], [.5, .2], [1.25, -.52], [1.2, -.6], [.1, -.62], [-.28, -.3]];
+    for (const s of [-1, 1]) prof(k, DARK, side, .08, s * 1.4, .01);
+    prof(k, YEL, [[.25, .6], [-.1, .55], [-.28, -.3], [.1, -.62], [1.2, -.6], [1.2, -.53], [.14, -.54], [-.19, -.28], [-.03, .48], [.25, .53]], 2.8, 0, .01);
+    prof(k, STEEL, [[1.12, -.62], [1.36, -.6], [1.36, -.55], [1.12, -.53]], 2.86, 0, .01);
+    for (let i = -4; i <= 4; i++) prof(k, STEEL, [[1.3, -.62], [1.62, -.6], [1.3, -.5]], .1, i * .32, .005);
+    this.fill = heap(k, 1.25, .55); this.fill.position.set(0, -.5, .55);
+    this.place(x, z, yaw);
+  }
+  control(dt, inp) {
+    this.steer = lerp(this.steer, inp.steer * .62 / (1 + Math.abs(this.speed) * .1), 1 - Math.exp(-dt * 5));
+    const pull = 4 * 30e3 * (this.body.mass / this.baseMass) ** .45; let sum = 0; for (const w of this.wheels) sum += w.N;
+    for (const w of this.wheels) { w.thr = inp.thr; w.fmax = sum > 1 ? pull * w.N / sum : pull / 4; w.vmax = this.vtop * (inp.thr < 0 ? .6 : 1) * this.pace; if (w.steers) w.steer = this.steer; }
+    if (inp.active) this.lift = clamp(this.lift + inp.lift * dt * .55, 0, 1);
+    const t = this.w.t, edgeY = lerp(-.25, 3.5, this.lift); this.work = 0;
+    // Skuffa fyller seg når den står lavt og maskinen kjører framover inn i massen. Løs masse går rett inn, fast grunn skrapes sakte.
+    if (this.lift < .2 && this.speed > .15 && this.load.v < this.cap) {
+      const e = this.point(0, edgeY, 4.35, C), before = this.load.v;
+      t.each(e.x, e.z, 2.1, (i, d, x, z) => {
+        const [lx, lz] = this.local(x, z), room = this.cap - this.load.v;
+        if (Math.abs(lx) > 1.4 || lz < 3.7 || lz > 4.9 || room <= 0) return;
+        const cut = t.heightAt(i) - e.y;
+        if (cut > .01) t.take(i, Math.min(cut, t.loose[i] + dt * .5, room / .5625), this.load);
+      });
+      this.work = this.load.v - before; this.w.stats.dug += this.work * .15;
+      if (this.work > .002 && Math.random() < .5) { this.w.nature.spray(e.x, e.y + .6, e.z, 2, this.load, 1.2, 2); this.w.dust(e.x, e.y + .6, e.z, 1.6); }
+    }
+    const dump = inp.active && inp.dump && this.load.v > 0;
+    this.open = lerp(this.open, dump ? 1 : 0, 1 - Math.exp(-dt * 7));
+    if (dump && this.open > .5) { this.point(0, edgeY + .1, 4.5, C); this.w.pour(this.load, dt * this.cap * 1.1, C, this.body.vel, 1.1, .03); }
+    this.body.setMass(this.baseMass + this.load.v * 1700);
+  }
+  after(dt) {
+    this.frontG.rotation.y = this.steer;
+    // Armene løfter, og skuffa holdes vannrett til den tømmes.
+    const a = lerp(.62, -.42, this.lift); this.arm.rotation.x = a;
+    this.bucket.rotation.x = -a + lerp(this.lift < .2 ? 0 : -.35, 1.15, this.open);
+    this.fill.show(this.load, this.cap);
+    for (const [w, g] of this.vis) { g.position.y = w.at.y + this.comH - w.len; g.spin.rotation.x += (w.slipping && !w.braking ? w.thr * 9 : w.vf / w.r) * dt; }
   }
 }

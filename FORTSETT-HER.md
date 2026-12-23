@@ -83,7 +83,11 @@ Kjente svakheter:
 - **Dag og natt:** tolv minutter per døgn, måne og arbeidslys om natta. Klokka står under firmanivået.
 - **HUD:** last i kilo (i skuffa, på planet, foran skjæret) og totalvekt.
 
-Ikke gjort ennå: vær, flere maskiner, større kart, lokale kopier av teksturer og biblioteker, og ekte maskinmodeller.
+- **Leddumperen** er tegnet om etter en Volvo A60H: skrå svart panser, hytte med oransje rekkverk og traulformet kasse med skjerm over hytta.
+- **Hjullaster** (`Loader` i `js/machines.js`): kjøpes i verkstedet for 25 000 kr fra nivået entreprenør. Skuffa fyller seg når den kjøres lavt inn i løs masse, og tømmes over karmen på dumperen.
+- Lagringen husker nå hvilken maskin hver post gjelder (`key`), så rekkefølgen på kjøp ikke spiller noen rolle.
+
+Ikke gjort ennå: vær, større kart, lokale kopier av teksturer og biblioteker, og ekte maskinmodeller.
 
 ## Avtalt videre
 

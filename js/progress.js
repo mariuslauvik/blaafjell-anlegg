@@ -13,6 +13,7 @@ export const UPGRADES = [
   { id: 'engine', name: 'Sterkere dumper', levels: [100, 135, 170], unit: '%', cost: [9000, 22000], rank: [1, 3] },
   { id: 'blade', name: 'Bredere skjær', levels: [4, 5, 6.2], unit: 'm', cost: [7000, 20000], rank: [1, 3] },
   { id: 'roller', name: 'Vals som pakker veien', levels: [0, 1], unit: '', cost: [15000], rank: [1] },
+  { id: 'loader', name: 'Hjullaster som laster dumperen', levels: [0, 1], unit: '', cost: [25000], rank: [2] },
 ];
 // Firmaet vokser med omsetningen: 1 poeng per 100 kr tjent, og ekstra for kontrakter. Hvert nytt nivå gir en bonus.
 export const RANKS = [
