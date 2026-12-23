@@ -389,7 +389,7 @@ function drawMarks() {
     const d = Math.hypot(active.x - p.x, active.z - p.z);
     tmp.set(p.x, terrain.sample(p.x, p.z) + 6, p.z).project(camera);
     el.hidden = !show || tmp.z > 1 || Math.abs(tmp.x) > 1; if (el.hidden) continue;
-    const name = k === 'plot' ? `Hustomt: ${Math.round(plotNow * 100)} % flat. Kjør bulldoseren inn på tomta og trykk G. ${kr(PLOT_PAY)} ved 92 %` : `${PLACES[k].name} ${Math.round(d)} m`;
+    const name = k === 'plot' ? `Hustomt: ${Math.round(plotNow * 100)} % flat. Kjør bulldoseren (3) fram og tilbake over tomta. ${kr(PLOT_PAY)} ved 92 %` : `${PLACES[k].name} ${Math.round(d)} m`;
     if (el.textContent !== name) el.textContent = name;
     const half = el.offsetWidth / 2, x = clamp((tmp.x + 1) / 2 * innerWidth, half + 8, innerWidth - half - 8), top = x - half < 420 || x + half > innerWidth - 190 ? 240 : 50;
     el.style.transform = `translate(${x}px,${clamp((1 - tmp.y) / 2 * innerHeight, top, Math.max(top, innerHeight - 230))}px) translate(-50%,-100%)`;
@@ -441,6 +441,12 @@ function step(dt) {
   terrain.relax(); nature.update(dt); land.update((i, h) => nature.cellChanged(i, h));
   saleIdle += dt;
   if (sale > 1 && saleIdle > .4) { world.say(`Solgt for ${kr(sale)}`); sound.chime(); sale = 0; }
+  // Hustomta: bulldoseren trenger ikke treffe riktig høyde selv. Autonivå slår seg på og låser seg til tomtas høyde så snart den kjører inn.
+  if (!progress.plotDone) {
+    const d = world.dozer, far = Math.max(Math.abs(d.x - PLOT.x), Math.abs(d.z - PLOT.z)) - PLOT.half;
+    if (far < 2 && !d.grade?.lock) { d.grade = { x: d.x, z: d.z, y: site.level, yaw: d.yaw, s: 0, lock: true }; if (active === d) world.say('Autonivå låst til tomtas høyde. Kjør fram og tilbake over hele tomta.'); }
+    else if (far > 14 && d.grade?.lock) { d.grade = null; if (active === d) world.say('Autonivå av.'); }
+  }
   const deal = progress.tick(dt, world);
   if (deal?.done) { world.say(`Kontrakt fullført, +${kr(deal.pay)}` + (progress.streak > 1 ? `. ${progress.streak} på rad!` : '')); sound.chime(); }
   if (deal?.failed) world.say('Fristen gikk ut. Kontrakten er tapt.');

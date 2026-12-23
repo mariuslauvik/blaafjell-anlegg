@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { HALF, clamp, lerp } from './world.js';
 import { newMix } from './terrain.js';
 import { Body, stepVehicle, GRAV } from './physics.js';
-import { Bed } from './grains.js';
+import { Bed, pebble } from './grains.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -145,17 +145,21 @@ function track(p, x, len, r, w) {
     pads.instanceMatrix.needsUpdate = true;
   };
 }
-// Ujevn haug som viser hva som ligger i skuffa.
+// Lasten i skuffa vises som småstein, de samme som faller ut når den tømmes. De nederste vises først, så haugen vokser med lasten.
 function heap(p, w, d) {
-  const g = new THREE.SphereGeometry(1, 14, 7, 0, 6.283, 0, Math.PI / 2), q = g.attributes.position;
-  for (let i = 0; i < q.count; i++) { const k = .82 + .3 * Math.sin(i * 7.3) * Math.cos(i * 3.1); q.setXYZ(i, q.getX(i) * k, q.getY(i) * (.8 + .3 * Math.sin(i * 5.3)), q.getZ(i) * k); }
-  g.computeVertexNormals();
-  const m = put(p, g, new THREE.MeshStandardMaterial({ roughness: 1, map: SOIL }));
+  const n = Math.round(320 * Math.sqrt(w * d / .25)), m = new THREE.InstancedMesh(pebble(), new THREE.MeshStandardMaterial({ roughness: 1, map: SOIL }), n);
+  const M4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color(), rnd = i => { const x = Math.sin(i * 127.1) * 43758.5453; return x - Math.floor(x); };
+  const spots = Array.from({ length: n }, (_, i) => { const r = Math.sqrt(rnd(i + 1)), ang = rnd(i + 7) * 6.283; return [Math.cos(ang) * r * w, rnd(i + 13) * (1 - r * r) * .95, Math.sin(ang) * r * d, .07 + rnd(i + 19) * .05]; }).sort((u, v) => u[1] - v[1]);
+  spots.forEach(([x, y, z, sz], i) => m.setMatrixAt(i, M4.compose(new THREE.Vector3(x, y, z), q.setFromEuler(e.set(i * 1.3, i * 2.1, i * .7)), new THREE.Vector3(sz, sz * .85, sz))));
+  m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.count = 0; p.add(m);
+  let key = -1;
   m.show = (mix, cap) => {
-    const f = clamp(mix.v / cap, 0, 1); m.visible = f > .01; if (!m.visible) return;
-    m.scale.set(w * (.6 + .4 * f), .15 + f * .85, d * (.6 + .4 * f));
-    const o = mix.ore / mix.v, gr = mix.gravel / mix.v;
-    m.material.color.setRGB(lerp(lerp(.36, .03, o), .42, gr), lerp(lerp(.15, .14, o), .42, gr), lerp(lerp(.07, .55, o), .4, gr));
+    const f = clamp(mix.v / cap, 0, 1); m.count = Math.round(n * f); m.visible = m.count > 0; if (!m.visible) return;
+    const o = mix.ore / mix.v, gr = mix.gravel / mix.v, k = Math.round(o * 12) * 100 + Math.round(gr * 12);
+    if (k === key) return;
+    key = k;   // fargene settes bare på nytt når blandingen har endret seg merkbart, så haugen ikke flimrer
+    for (let i = 0; i < n; i++) { const u = rnd(i + 31), b = .6 + rnd(i + 43) * .65; u < o ? c.setRGB(.03, .16, .62) : u < o + gr ? c.setRGB(.5, .5, .48) : c.setRGB(.36, .15, .07); m.setColorAt(i, c.multiplyScalar(b)); }
+    m.instanceColor.needsUpdate = true;
   };
   return m;
 }
