@@ -32,6 +32,14 @@ const MAKE = {
     for (const x of [-3.5, 3.5]) add(g, new THREE.CylinderGeometry(.75, .95, 11, 14), brick, x, 5.9, -2.5);
     add(g, B(3, 2.6, .1), new THREE.MeshStandardMaterial({ color: 0xff7a22, emissive: 0xff5a10, emissiveIntensity: 1.6 }), 0, 1.7, 4.52);
   },
+  washer(g) {
+    const steel = std(0x7d868c, { metalness: .5, roughness: .5 }), blue = std(0x3f6f8f), conc = std(0xa7a39a), yel = std(0xe9a20a);
+    add(g, B(12, .4, 10), conc, 0, .2, 0);
+    for (const x of [-3.4, -.4]) add(g, new THREE.CylinderGeometry(1.5, 1.5, 4.2, 18), blue, x, 2.5, -2.2);
+    const drum = add(g, new THREE.CylinderGeometry(1.1, 1.1, 5.5, 16), steel, 1.2, 3.0, 2.0); drum.rotation.set(0, 0, 1.36);
+    for (const [x, z] of [[-1.2, 1.2], [3.4, 1.2], [-1.2, 2.8], [3.4, 2.8]]) add(g, B(.25, 2.6, .25), yel, x, 1.7, z);
+    add(g, new THREE.ConeGeometry(1.8, 1.8, 12), std(0x2c4a7a), 4.6, 1.3, -2.4);
+  },
   hall(g) {
     const wall = std(0x55695a), dark = std(0x23272b), conc = std(0xa7a39a);
     add(g, B(15, .4, 12), conc, 0, .2, 0); add(g, B(14, 4.6, 11), wall, 0, 2.7, 0);
@@ -55,7 +63,7 @@ export class Builds {
   update(progress) {
     this.items.forEach((it, i) => {
       const st = progress.sites[i], s = SITES[i];
-      it.mark.visible = st.stage < 2 && i === progress.site && progress.rank >= s.rank;
+      it.mark.visible = st.stage < 2 && i === progress.site;
       it.house.visible = st.stage >= 2;
       if (!it.house.visible) return;
       const k = st.stage === 2 ? Math.min(1, st.t / 25) : 1; it.house.scale.y = .02 + .98 * k * k * (3 - 2 * k);

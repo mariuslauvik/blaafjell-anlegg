@@ -91,7 +91,22 @@ Ikke gjort ennå: vær, større kart, lokale kopier av teksturer og biblioteker,
 
 ## Sjuende runde: fysikk, karriere og bygg
 
-Helheten og rekkefølgen videre står i `SPILLPLAN.md`.
+Planen videre er `GAME-DESIGN.md`. Den erstatter den tidligere `SPILLPLAN.md`, som er fjernet.
+
+### Fase 1 i GAME-DESIGN.md er bygget
+
+- **Økonomi:** oppdrag og milepæler betaler lite, nivåbonuser er borte, og bygg koster penger i stedet for å gi penger.
+- **30 firmanivåer** i fem klasser (`XP`, `levelName`, `unlocksAt` i `js/progress.js`). Hvert nivå låser opp noe, og HUD-et viser hva som kommer.
+- **Oppgraderinger i fem trinn**, og maskinene som dyre kjøp. De ligger i verkstedet til forhandleren kommer i fase 2.
+- **Byggeprosjekter startes fra kontoret**, ett om gangen. Knuseverk, vaskeri og smelteverk foredler malmen i en kjede og kan bygges ut i tre trinn.
+- **Slitasje og service** (`cond` på hver maskin), dyrere diesel, og større maskiner bruker mer.
+- **Simulatoren** i `test/economy.test.mjs` spiller 40 timer og feiler hvis det går for lenge mellom kjøpene.
+
+Avvik fra tallene i dokumentet, fordi simulatoren ikke gikk opp med dem: malmen koster 400 kr per m³ (dokumentet: 320), trinnene i verkstedet
+vokser med 1,42 (1,5), og maskiner og bygg koster 40 % av dokumentets priser. Uten lån og leie fra fase 2 ville første maskin ligget over ti timer unna.
+Inntektsmodellen i simulatoren er antagelser (`ANTAGELSER` i testen) og må kalibreres mot ekte spilling.
+
+Eldre lagringer lastes fortsatt, men passer dårlig til den nye økonomien. Nytt spill anbefales.
 
 - `js/grains.js`: løs masse som klumper i fysikkmotoren Rapier. Lasten på dumperen legger seg fast når den ligger rolig, og løsner ved støt, velt og tipping.
 - `js/progress.js`: historie i kapitler, kontrakter i tre størrelser, milepæler, malmpris, daglige utgifter og byggeprosjekter.

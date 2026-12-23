@@ -170,7 +170,7 @@ export const GEARS = [['Treg', .35], ['Middels', .65], ['Rask', 1]];
 class Machine {
   // o: mass (kg), box (bredde, høyde, lengde), comH (tyngdepunktets høyde), clear (bakkeklaring), top (takhøyde)
   constructor(world, o) {
-    Object.assign(this, { w: world, comH: o.comH, baseMass: o.mass, wheels: [], hull: [], balls: [], load: newMix(), steer: 0, dist: 0, slip: 0, effort: 0, ram: .12, gear: 2, fuel: 100, tank: 100,
+    Object.assign(this, { w: world, comH: o.comH, baseMass: o.mass, wheels: [], hull: [], balls: [], load: newMix(), steer: 0, dist: 0, slip: 0, effort: 0, ram: .12, gear: 2, fuel: 100, tank: 100, cond: 1,
       hullK: 49 * o.mass, hullC: 7 * o.mass, nearTrees: [], nearRocks: [], px: 0, pz: 0 });
     this.body = new Body(o.mass, ...o.box);
     this.root = new THREE.Group(); world.scene.add(this.root);
@@ -189,7 +189,8 @@ class Machine {
   // Lasten maskinen bærer eller skyver, i kilo.
   // Malm er tyngre enn jord: 2 600 mot 1 700 kilo per kubikkmeter løs masse.
   get payload() { const v = this.bed ? this.bed.volume : this.pushed > 0 ? this.pushed : this.load.v, ore = this.bed ? this.bed.oreVolume : this.pushed > 0 ? 0 : this.load.ore; return v * 1700 + ore * 900; }
-  get pace() { return GEARS[this.gear][1] * (this.fuel > 0 ? 1 : .3); }   // tom tank: maskinen kryper på reserven
+  // Tom tank gir krypefart. En maskin under 40 % tilstand mister gradvis kraft, og på null kryper den.
+  get pace() { return GEARS[this.gear][1] * (this.fuel > 0 ? 1 : .3) * (this.cond <= 0 ? .3 : this.cond < .4 ? .55 + .45 * this.cond / .4 : 1); }
   // o: n (antall hjul), freq og zeta (fjæring), rest (fjærvei), fmax (N), vmax (m/s), muF/muL (grep langs og på tvers)
   addWheel(x, z, r, o) {
     const share = this.baseMass / o.n, k = share * (2 * Math.PI * o.freq) ** 2, sag = share * GRAV / k;
@@ -231,6 +232,8 @@ class Machine {
     this.nearRocks = nat.rocks.filter(r => Math.abs(r.x - x) < 8 && Math.abs(r.z - z) < 8);
     this.control(dt, inp);
     if (inp.active) this.fuel = Math.max(0, this.fuel - dt * (.012 + .16 * this.effort + (this.work > .001 ? .06 : 0)) * (this.thirst ?? 1));   // liter diesel
+    // Slitasje: rundt 40 timer hardt arbeid fra ny til utslitt, og 40 % saktere med maskinhall.
+    if (inp.active) this.cond = Math.max(0, this.cond - dt * (this.effort * .7 + (this.work > .001 || this.pushed > 0 ? .3 : 0)) / 144000 * (this.w.progress?.has('hall') ? .6 : 1));
     const n = Math.max(1, Math.round(dt / H)), h = dt / n;
     for (let k = 0; k < n; k++) { stepVehicle(this, h, this.w.t); this.forces?.(h); this.collide(h); }
     // Kartkanten og dypt vann stopper maskinen.
@@ -300,10 +303,10 @@ class Machine {
     return f > strength;
   }
   after() {}
-  save() { return { p: this.body.pos.toArray(), q: this.body.quat.toArray(), key: this.key, load: { ...this.load }, gear: this.gear, fuel: this.fuel }; }
+  save() { return { p: this.body.pos.toArray(), q: this.body.quat.toArray(), key: this.key, load: { ...this.load }, gear: this.gear, fuel: this.fuel, cond: this.cond }; }
   restore(o) {
     const b = this.body; b.pos.fromArray(o.p); b.quat.fromArray(o.q).normalize(); b.inv.copy(b.quat).invert(); b.vel.set(0, 0, 0); b.ang.set(0, 0, 0);
-    Object.assign(this.load, o.load); this.gear = o.gear ?? 2; this.fuel = o.fuel ?? this.tank; this.px = b.pos.x; this.pz = b.pos.z; this.pose();
+    Object.assign(this.load, o.load); this.gear = o.gear ?? 2; this.fuel = o.fuel ?? this.tank; this.cond = o.cond ?? 1; this.px = b.pos.x; this.pz = b.pos.z; this.pose();
   }
 }
 
