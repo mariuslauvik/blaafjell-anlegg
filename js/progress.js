@@ -3,7 +3,7 @@ import { LEDGE, VEIN, PLOT } from './world.js';
 
 export const PRICE = { ore: 1400, gravel: 60, dirt: 25 };   // kroner per m³ før markedet og avtaler
 // market er dagens malmpris som faktor: markedet svinger, og en avtale med smelteverket legger på.
-export const saleValue = (m, market = 1) => m.ore * PRICE.ore * market + m.gravel * PRICE.gravel + (m.v - m.ore - m.gravel) * PRICE.dirt;
+export const saleValue = (m, market = 1, dirtK = 1) => m.ore * PRICE.ore * market + m.gravel * PRICE.gravel + (m.v - m.ore - m.gravel) * PRICE.dirt * dirtK;
 
 // rank er firmanivået som kreves for hvert kjøp, så det alltid er noe nytt å jobbe seg opp til.
 export const UPGRADES = [
@@ -40,13 +40,30 @@ export const MISSIONS = [
   { ch: 2, title: 'Et navn i bygda', text: 'Ta kontrakter og voks. Bli entreprenør.', goal: 2, unit: 'firmanivå', get: g => g.progress.rank, pay: 15000 },
   { ch: 2, title: 'Maskinparken', text: 'Skuffe for skuffe går for sakte. Kjøp hjullasteren i verkstedet.', goal: 1, unit: '', get: g => g.progress.level.loader, pay: 10000 },
   { ch: 3, title: 'Hustomta', text: 'Kommunen vil bygge. Planer hustomta nede ved veien med bulldoseren.', goal: 1, unit: '', get: g => +g.progress.plotDone, pay: 10000, mark: 'plot' },
+  { ch: 3, title: 'Byggmesteren', text: 'Kjør grus fra gruslageret og tipp den på tomta, så reises eneboligen.', goal: 1, unit: 'bygg', get: g => g.progress.built, pay: 15000, mark: 'plot' },
   { ch: 3, title: 'Massetransport', text: 'Veien i dalen skal utvides. Kjør til sammen 150 m³ masse til mottaket.', goal: 150, unit: 'm³', get: g => g.stats.sold, pay: 40000, mark: 'depot' },
   { ch: 3, title: 'Sprengningsarbeid', text: 'Fjellet må ned. Sett av 10 ladninger med K.', goal: 10, unit: 'ladninger', get: g => g.stats.blasts, pay: 20000 },
   { ch: 4, title: 'Storleveransen', text: 'Smelteverket vil ha alt du klarer. Lever til sammen 300 m³ azuritt.', goal: 300, unit: 'm³ malm', get: g => g.stats.ore, pay: 250000, mark: 'depot' },
   { ch: 4, title: 'Millionbedriften', text: 'Få firmaet over én million kroner i samlet omsetning.', goal: 1e6, unit: 'kr', get: g => g.stats.earned, pay: 150000 },
   { ch: 4, title: 'Fjellets herre', text: 'Fullfør 25 kontrakter og vis hvem som eier Blåfjell.', goal: 25, unit: 'kontrakter', get: g => g.progress.done, pay: 200000 },
+  { ch: 4, title: 'Blåfjell by', text: 'Reis alle fem byggene: enebolig, verksted, knuseverk, smelteverk og maskinhall.', goal: 5, unit: 'bygg', get: g => g.progress.built, pay: 300000, mark: 'plot' },
 ];
 export const PLOT_PAY = 15000;
+
+/* Byggeprosjekter: planer tomta, kjør materialer dit, så reises bygget og gir firmaet en varig fordel. De tas i rekkefølge. */
+export const SITES = [
+  { id: 'house', name: 'Enebolig', x: PLOT.x, z: PLOT.z, half: PLOT.half, rank: 0, gravel: 12, ore: 0, pay: 40000, perk: 'Kommunen betaler godt, og bygda får sitt første nye hus.' },
+  { id: 'workshop', name: 'Verksted', x: -44, z: 56, half: 7, rank: 1, gravel: 25, ore: 0, pay: 20000, perk: 'Alle oppgraderinger blir 20 % billigere.' },
+  { id: 'crusher', name: 'Knuseverk', x: -20, z: 68, half: 7, rank: 2, gravel: 20, ore: 0, pay: 30000, perk: 'Grus blir gratis, og masse du leverer betales tre ganger så godt.' },
+  { id: 'smelter', name: 'Smelteverk', x: -92, z: 16, half: 8, rank: 3, gravel: 40, ore: 25, pay: 60000, perk: 'Malmen foredles lokalt og betales 50 % bedre.' },
+  { id: 'hall', name: 'Maskinhall', x: -76, z: -24, half: 8, rank: 3, gravel: 50, ore: 0, pay: 50000, perk: 'Daglige utgifter synker med 40 %.' },
+];
+export const BUILD_TIME = 25;
+export function siteShare(t, s, level) {
+  let ok = 0, all = 0;
+  t.each(s.x, s.z, s.half * 1.42, (i, d, x, z) => { if (Math.abs(x - s.x) > s.half || Math.abs(z - s.z) > s.half) return; all++; if (Math.abs(t.heightAt(i) - level) < .3) ok++; });
+  return ok / all;
+}
 
 /* Milepæler: mål uten frist som betaler ut hver gang et trinn nås. */
 export const GOALS = [
@@ -87,6 +104,7 @@ export class Progress {
     this.money = 2000; this.step = 0; this.plotDone = false; this.level = Object.fromEntries(UPGRADES.map(u => [u.id, 0]));
     this.xp = 0; this.rank = 0; this.streak = 0; this.job = null; this.offers = []; this.news = [];
     this.done = 0; this.day = 1; this.t = 0; this.goals = Object.fromEntries(GOALS.map(g => [g.id, 0]));
+    this.sites = SITES.map(() => ({ stage: 0, gravel: 0, ore: 0, t: 0 }));   // stage: 0 planeres, 1 venter på materialer, 2 bygges, 3 ferdig
   }
   // Alle inntekter går gjennom her, så firmaet vokser av alt spilleren tjener.
   earn(kr, xp = kr / 100) {
@@ -96,7 +114,30 @@ export class Progress {
   // Hvor langt det er igjen til neste firmanivå, fra 0 til 1.
   get toNext() { const a = RANKS[this.rank], b = RANKS[this.rank + 1]; return b ? (this.xp - a.xp) / (b.xp - a.xp) : 1; }
   // Dagens malmpris som faktor. Markedet går i langsomme bølger, så det lønner seg å levere når prisen er høy.
-  get market() { return (1 + .2 * Math.sin(this.t / 140) + .08 * Math.sin(this.t / 37 + 2)) * (1 + this.value('deal') / 100); }
+  get market() { return (1 + .2 * Math.sin(this.t / 140) + .08 * Math.sin(this.t / 37 + 2)) * (1 + this.value('deal') / 100) * (this.has('smelter') ? 1.5 : 1); }
+  /* Byggeprosjekter */
+  get site() { return this.sites.findIndex(s => s.stage < 3); }   // tomta som er i arbeid, eller -1 når alt er bygget
+  get built() { return this.sites.filter(s => s.stage === 3).length; }
+  has(id) { return this.sites[SITES.findIndex(s => s.id === id)]?.stage === 3; }
+  // Tomta er godkjent når 90 % ligger i riktig høyde.
+  siteFlat(i, share) {
+    const st = this.sites[i]; if (st.stage !== 0 || share < .9) return false;
+    st.stage = 1; if (i === 0) { this.plotDone = true; this.earn(PLOT_PAY); }
+    this.news.push(`${SITES[i].name}: tomta er godkjent. Kjør ${SITES[i].gravel} m³ grus dit${SITES[i].ore ? ` og ${SITES[i].ore} m³ malm` : ''}.`); return true;
+  }
+  // Materialer som tippes på tomta. Når alt er levert, begynner byggingen.
+  deliver(i, gravel, ore) {
+    const st = this.sites[i], s = SITES[i]; if (st.stage !== 1) return;
+    st.gravel += gravel; st.ore += ore;
+    if (st.gravel >= s.gravel && st.ore >= s.ore) { st.stage = 2; st.t = 0; this.news.push(`${s.name}: alt er levert. Bygget reises nå.`); }
+  }
+  siteTick(dt) {
+    this.sites.forEach((st, i) => {
+      if (st.stage !== 2) return;
+      st.t += dt; if (st.t < BUILD_TIME) return;
+      st.stage = 3; this.earn(SITES[i].pay); this.news.push(`${SITES[i].name} står ferdig, +${SITES[i].pay.toLocaleString('nb-NO')} kr. ${SITES[i].perk}`);
+    });
+  }
   get rising() { return Math.cos(this.t / 140) / 140 * .2 + Math.cos(this.t / 37 + 2) / 37 * .08 > 0; }
   mission() { return MISSIONS[this.step]; }
   check(game) {
@@ -114,9 +155,9 @@ export class Progress {
     }
   }
   // Ny arbeidsdag: leie og lønn trekkes, og større firma koster mer i drift.
-  newDay() { this.day++; const c = RANKS[this.rank].daily; if (c) { this.money -= c; this.news.push(`Dag ${this.day}. Leie og lønn: ${c.toLocaleString('nb-NO')} kr.`); } }
+  newDay() { this.day++; const c = Math.round(RANKS[this.rank].daily * (this.has('hall') ? .6 : 1)); if (c) { this.money -= c; this.news.push(`Dag ${this.day}. Leie og lønn: ${c.toLocaleString('nb-NO')} kr.`); } }
   locked(id) { const u = UPGRADES.find(u => u.id === id); return (u.rank?.[this.level[id]] ?? 0) > this.rank; }
-  price(id) { return UPGRADES.find(u => u.id === id).cost[this.level[id]]; }
+  price(id) { const c = UPGRADES.find(u => u.id === id).cost[this.level[id]]; return c === undefined ? c : Math.round(c * (this.has('workshop') ? .8 : 1)); }
   buy(id) {
     const p = this.price(id);
     if (p === undefined || p > this.money || this.locked(id)) return false;
@@ -143,7 +184,7 @@ export class Progress {
   abandon() { if (!this.job) return false; this.job = null; this.streak = 0; this.makeOffers(); return true; }
   // Rekker spilleren fristen, betales det ekstra for tiden som er igjen og for hver kontrakt på rad. Depositumet kommer tilbake.
   tick(dt, game) {
-    this.t += dt; this.checkGoals(game);
+    this.t += dt; this.checkGoals(game); this.siteTick(dt);
     const j = this.job; if (!j) { if (!this.offers.length) this.makeOffers(); return null; }
     j.left -= dt;
     if (jobDone(j, game) >= j.n) {

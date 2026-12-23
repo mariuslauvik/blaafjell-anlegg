@@ -46,8 +46,9 @@ export class Sound {
     const f = (BASE[s.key] ?? 28) * (1 + 1.7 * this.rpm);
     for (const [o, k] of this.osc) set(o.frequency, f * k, .05);
     set(this.lfo.frequency, f / 2, .05); set(this.lfoDepth.gain, .5 - .3 * this.rpm);
-    set(this.lp.frequency, 170 + 520 * load + 260 * this.rpm); set(this.eng.gain, .085 + .08 * load + .05 * this.rpm);
-    set(this.rumble.gain, .05 + .12 * load);
+    const on = s.silent ? 0 : 1;   // til fots går ingen motor
+    set(this.lp.frequency, 170 + 520 * load + 260 * this.rpm); set(this.eng.gain, (.085 + .08 * load + .05 * this.rpm) * on);
+    set(this.rumble.gain, (.05 + .12 * load) * on);
     set(this.hiss.gain, s.hyd * .07, .05); set(this.whine.gain, s.hyd * .022, .05); set(this.whineOsc.frequency, 360 + 260 * s.hyd, .1);
     set(this.dirt.gain, s.work ? .2 : 0, .06); set(this.dirtF.frequency, 420 + 300 * v);
     const clat = s.tracked ? Math.min(1, Math.abs(s.speed) / 2.5) * .028 : 0;

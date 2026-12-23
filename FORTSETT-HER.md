@@ -89,6 +89,16 @@ Kjente svakheter:
 
 Ikke gjort ennå: vær, større kart, lokale kopier av teksturer og biblioteker, og ekte maskinmodeller.
 
+## Sjuende runde: fysikk, karriere og bygg
+
+Helheten og rekkefølgen videre står i `SPILLPLAN.md`.
+
+- `js/grains.js`: løs masse som klumper i fysikkmotoren Rapier. Lasten på dumperen legger seg fast når den ligger rolig, og løsner ved støt, velt og tipping.
+- `js/progress.js`: historie i kapitler, kontrakter i tre størrelser, milepæler, malmpris, daglige utgifter og byggeprosjekter.
+- `js/builds.js`: tomtene og byggene. `js/person.js`: arbeideren til fots (Enter går ut og inn).
+- Dynamitt legges med K og sprenges med L. Kontoret åpnes med O.
+- Tunge hjul lager spor i fast grunn (`Terrain.wear`), og løs masse presses sammen og ut til sidene (`Terrain.press`).
+
 ## Avtalt videre
 
 Brukeren ville først ha fysikk og helhet på plass. Nye ting (flere maskiner, innhold osv.) legges til etterpå.

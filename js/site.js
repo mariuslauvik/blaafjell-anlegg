@@ -33,8 +33,6 @@ export function buildSite(scene, terrain) {
   add(B(3.4, .9, .12), sign('GRUS'), GRAVEL.x - 7.8, y + 2.6, GRAVEL.z + 5.4); add(B(.15, 3, .15), steel, GRAVEL.x - 7.8, y + 1.3, GRAVEL.z + 5.5);
   // Stikker rundt hustomten viser riktig nivå
   const level = terrain.first[terrain.index(PLOT.x, PLOT.z)], h = PLOT.half, tape = std(0xff5a2a);
-  for (const a of [-1, 1]) for (const b of [-1, 1]) { add(B(.12, 5, .12), std(0xd9b98a), PLOT.x + a * h, level + .5, PLOT.z + b * h); add(B(.2, .3, .2), tape, PLOT.x + a * h, level + 2.6, PLOT.z + b * h); }
-  const ring = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => new THREE.Vector3(PLOT.x + a * h, level + .06, PLOT.z + b * h))), new THREE.LineBasicMaterial({ color: 0xff5a2a, depthTest: false, transparent: true, opacity: .75 }));
-  g.add(ring); scene.add(g);
+  scene.add(g);
   return { level };
 }

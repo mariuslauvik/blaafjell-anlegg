@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { newMix } from './terrain.js';
 
-const rnd = () => Math.random() - .5, FUSE = 5, R = 4.6, DEPTH = 1.9;
+const rnd = () => Math.random() - .5, R = 4.6, DEPTH = 1.9;
 export const CHARGE_PRICE = 1500;
 export class Fx {
   constructor(world, scene, dust, debris) {
@@ -20,15 +20,20 @@ export class Fx {
   place(x, z) {
     const y = this.w.t.sample(x, z), mesh = new THREE.Mesh(this.geo, new THREE.MeshStandardMaterial({ color: 0xb31a12, emissive: 0xff2a10, roughness: .6 }));
     mesh.position.set(x, y + .22, z); mesh.castShadow = true; this.scene.add(mesh);
-    this.charges.push({ x, y, z, left: FUSE, beep: 0, mesh });
+    this.charges.push({ x, y, z, left: 0, beep: 0, mesh, go: false });
+  }
+  // Tenner alle ladningene som er lagt ut. De går av etter tur med et lite mellomrom, slik en salve gjør.
+  detonate() { let n = 0; for (const c of this.charges) if (!c.go) { c.go = true; c.left = .9 + n++ * .22; } return n;
   }
   // onTick kalles for hvert pip på lunta, onBoom når det smeller.
   update(dt, onTick, onBoom) {
     this.flash.intensity *= Math.exp(-dt * 8);
     this.charges = this.charges.filter(c => {
-      c.left -= dt; c.beep -= dt;
-      if (c.beep <= 0) { c.beep = c.left > 1.5 ? .5 : .14; onTick(c); c.on = !c.on; c.mesh.material.emissiveIntensity = c.on ? 3 : .2; }
-      if (c.left > 0) return true;
+      c.beep -= dt;
+      // En ladning som venter, blinker rolig. Når den er tent, piper og blinker den fort til det smeller.
+      if (c.beep <= 0) { c.beep = c.go ? .12 : .8; if (c.go) onTick(c); c.on = !c.on; c.mesh.material.emissiveIntensity = c.on ? 3 : .2; }
+      if (!c.go) return true;
+      c.left -= dt; if (c.left > 0) return true;
       this.scene.remove(c.mesh); c.mesh.material.dispose(); onBoom(c, this.explode(c)); return false;
     });
   }
