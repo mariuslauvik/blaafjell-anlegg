@@ -8,7 +8,7 @@ import { Landscape, makeSky } from './landscape.js';
 import { Nature } from './nature.js';
 import { Excavator, Truck, Dozer, Roller, Loader, Grader, Drill, useSoilMap, GEARS } from './machines.js';
 import { buildSite, SHED } from './site.js';
-import { Progress, UPGRADES, MISSIONS, CHAPTERS, GOALS, TIERS, REROLL, PRICE, SITES, MODELS, RATE, siteShare, saleValue, levelName, nextUnlock, tierCost, jobText, jobUnit, jobDone } from './progress.js';
+import { Progress, XP, UPGRADES, MISSIONS, CHAPTERS, GOALS, TIERS, REROLL, PRICE, SITES, MODELS, RATE, siteShare, saleValue, levelName, nextUnlock, tierCost, jobText, jobUnit, jobDone } from './progress.js';
 import { Sound } from './sound.js';
 import { saveGame, loadGame, clearGame } from './storage.js';
 import { makePost, loadSkyLight, loadGround } from './looks.js';
@@ -120,7 +120,7 @@ const nearest = k => {
 Object.defineProperties(world, { excavator: { get: () => nearest('excavator') }, truck: { get: () => nearest('truck') }, dozer: { get: () => nearest('dozer') }, trucks: { get: () => world.machines.filter(m => m.key === 'truck') } });
 function spawn(u, at) {
   const model = MODELS.find(x => x.id === u.model), spot = at ?? [...(PARK.find(([x, z]) => !world.machines.some(m => Math.hypot(m.x - x, m.z - z) < 6.5)) ?? PARK[0]), 2.4];
-  const m = model.kind === 'truck' ? new Truck(world, ...spot, model.size) : new MAKE[model.kind](world, ...spot);
+  const m = new MAKE[model.kind](world, ...spot, model.size);
   m.uid = u.uid; m.modelId = u.model; m.cond = u.cond ?? 1; world.machines.push(m); return m;
 }
 function removeMachine(m) {
@@ -136,14 +136,17 @@ function syncFleet() {
 }
 // Tilstanden ligger på maskinen. Den kopieres til maskinparken før noe regnes ut fra den.
 const syncConds = () => { for (const u of progress.fleet) { const m = world.machines.find(x => x.uid === u.uid); if (m) u.cond = m.cond; } };
-syncFleet(); active = world.machines[0];
+syncFleet(); applyUpgrades(); active = world.machines[0];
 
+// Oppgraderingene fra verkstedet legges oppå det hver maskin har fra fabrikken, så de virker på alle størrelser.
 function applyUpgrades() {
+  const pct = id => progress.value(id) / 100;
   for (const m of world.machines) {
-    if (m.key === 'excavator') { m.cap = progress.value('bucket'); m.bucket.scale.setScalar(1 + progress.level.bucket * .08); m.hyd = progress.value('hydraulics') / 100; }
-    if (m.key === 'truck') { m.setCap(progress.value('bed') * m.capK); m.fmaxAll = 105e3 * m.heavy * progress.value('engine') / 100; m.vtop = 9.5 * (1 + progress.level.engine * .04); }   // motoren gir først og fremst kraft i bakker
-    if (m.key === 'dozer') m.bladeW = progress.value('blade');
-    const full = m.fuel >= m.tank - .5; m.tank = progress.value('tank') * (m.key === 'truck' ? 1.4 * m.k ** 2 : 1); if (full) m.fuel = m.tank;
+    if (m.key === 'excavator' || m.key === 'loader') { m.cap = m.baseCap * pct('bucket'); m.bucket.scale.setScalar(1 + progress.level.bucket * .08); }
+    if (m.key === 'excavator') m.hyd = pct('hydraulics');
+    if (m.key === 'truck') { m.setCap(10 * m.capK * pct('bed')); m.fmaxAll = 105e3 * m.heavy * progress.value('engine') / 100; m.vtop = 9.5 * (1 + progress.level.engine * .04); }   // motoren gir først og fremst kraft i bakker
+    if (m.key === 'dozer') m.bladeW = m.baseBlade * pct('blade');
+    const full = m.fuel >= m.tank - .5; m.tank = progress.value('tank') * (m.key === 'truck' ? 1.4 : 1) * (m.k ?? 1) ** 2; if (full) m.fuel = m.tank;   // større maskin, større tank
   }
 }
 
@@ -345,7 +348,7 @@ const HELP = {
   loader: [['W A S D', 'kjør inn i massen'], ['Q E', 'senk og løft skuffa'], ['Mellomrom', 'tøm']],
 };
 const COMMON = [['H', 'skjul hjelp'], ['P', 'forhandler'], ['Enter', 'gå ut eller inn'], ['X', 'førerhus'], ['K', 'dynamitt'], ['L', 'spreng'], ['T', 'fyll diesel'], ['O', 'kontor'], ['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd'], ['Esc', 'pause']];
-function drawKeys() { $('#keys').innerHTML = [...HELP[active.key], ['V', `fart: ${GEARS[active.gear][0].toLowerCase()}`], ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; '); }
+function drawKeys() { $('#keys').innerHTML = [...HELP[active.key], ...(active.ripG ? [['Mellomrom', 'hold riveren nede']] : []), ['V', `fart: ${GEARS[active.gear][0].toLowerCase()}`], ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; '); }
 const text = (s, v) => { const e = $(s); if (e.textContent !== v) e.textContent = v; };
 function drawHud() {
   text('#money', kr(progress.money));
@@ -390,7 +393,7 @@ function drawShop() {
   const service = c == null ? '' : `<li><div><b>Service: ${active.name}</b><small>Tilstand ${Math.round(c * 100)} %. ${c < .4 ? 'Maskinen er slitt og har mistet kraft.' : 'Under 40 % mister den kraft.'}</small></div>` + (fee >= 100 ? `<button data-do="service" ${fee > progress.money ? 'disabled' : ''}>${kr(fee)}</button>` : '<small>I god stand</small>') + '</li>';
   $('#shop ul').innerHTML = service + UPGRADES.map(u => {
     const l = progress.level[u.id], cost = progress.price(u.id), now = u.labels ? u.labels[l] : u.unit ? `${u.levels[l]} ${u.unit}` : l ? 'Kjøpt' : 'Ikke kjøpt';
-    return `<li><div><b>${u.name}</b><small>${cost && u.labels ? `${now} til ${u.labels[l + 1]}` : cost && u.unit ? `${now} til ${u.levels[l + 1]} ${u.unit}` : now}</small></div>` +
+    return `<li><div><b>${u.name}</b><small>${cost && u.labels ? `${now} til ${u.labels[l + 1]}` : cost && u.unit ? `${now} til ${u.levels[l + 1]} ${u.unit}` : now}${u.about ? '. ' + u.about : ''}</small></div>` +
       (!cost ? '<small>Fullt utbygd</small>' : progress.locked(u.id) ? `<small class="lock">${kr(cost)}<br>Krever nivå ${u.need[l]}</small>` : `<button data-id="${u.id}" ${cost > progress.money ? 'disabled' : ''}>${kr(cost)}</button>`) + '</li>';
   }).join('');
 }
@@ -561,7 +564,7 @@ function drawMap() {
 function snapshot() {
   syncConds();
   return { version: 2, terrain: terrain.save(), nature: nature.save(), stats: { ...world.stats }, machines: world.machines.map(m => m.save()),
-    progress: { money: progress.money, step: progress.step, plotDone: progress.plotDone, level: { ...progress.level }, xp: progress.xp, clock: clockT, v2: true, v3: true, v4: true, v5: true, fleet: progress.fleet.map(u => ({ ...u })), nextUid: progress.nextUid, loan: progress.loan, project: progress.project, sites: progress.sites.map(s => ({ ...s })), done: progress.done, day: progress.day, t: progress.t, goals: { ...progress.goals }, rank: progress.rank, streak: progress.streak, job: progress.job && { ...progress.job }, offers: progress.offers.map(o => ({ ...o })) } };
+    progress: { money: progress.money, step: progress.step, plotDone: progress.plotDone, level: { ...progress.level }, xp: progress.xp, clock: clockT, v2: true, v3: true, v4: true, v5: true, v6: true, fleet: progress.fleet.map(u => ({ ...u })), nextUid: progress.nextUid, loan: progress.loan, project: progress.project, sites: progress.sites.map(s => ({ ...s })), done: progress.done, day: progress.day, t: progress.t, goals: { ...progress.goals }, rank: progress.rank, streak: progress.streak, job: progress.job && { ...progress.job }, offers: progress.offers.map(o => ({ ...o })) } };
 }
 const store = () => { if (dirtySave) { dirtySave = false; return saveGame(snapshot()); } };
 function restore(o) {
@@ -585,9 +588,14 @@ function restore(o) {
   if (o.progress.xp == null) progress.earn(0, (o.stats.earned || 0) / 100);   // eldre lagring: firmanivået regnes ut fra det som er tjent
   // Før forhandleren lå maskinene som kjøp i verkstedet. De blir til maskiner firmaet eier.
   if (!o.progress.v5) {
-    const lv = o.progress.level ?? {}; progress.fleet[1].model = ['a25', 'a40', 'a60'][lv.dumper ?? 0] ?? 'a25';
-    for (const [id, model] of [['roller', 'roller'], ['loader', 'l60'], ['grader', 'grader'], ['drill', 'drill']]) if (lv[id]) progress.fleet.push({ uid: progress.nextUid++, model, how: 'own', cond: 1 });
+    // Gravemaskinen og bulldoseren var den gangen 21 t og D6, og dem beholder firmaet.
+    const lv = o.progress.level ?? {}; progress.fleet[0].model = 'ex21'; progress.fleet[1].model = ['a25', 'a40', 'a60'][lv.dumper ?? 0] ?? 'a25'; progress.fleet[2].model = 'd6';
+    for (const [id, model] of [['roller', 'roller'], ['loader', 'l120'], ['grader', 'grader'], ['drill', 'drill']]) if (lv[id]) progress.fleet.push({ uid: progress.nextUid++, model, how: 'own', cond: 1 });
   }
+  // Hjullasteren fra før størrelsene kom, tok 3,5 m³. Den blir en L120, som er den nærmeste som ikke er mindre.
+  if (!o.progress.v6) for (const u of progress.fleet) if (u.model === 'l60') u.model = 'l120';
+  // Nivåene krever flere poeng enn før. Firmaet beholder nivået sitt og starter på begynnelsen av det.
+  if (!o.progress.v6) progress.xp = Math.max(progress.xp, XP[progress.rank]);
   syncFleet(); applyUpgrades();
   terrain.load(o.terrain); nature.load(o.nature); land.update((i, h) => nature.cellChanged(i, h)); nature.drawCrystals();
   // Hver maskin finner tilstanden sin på nummeret. Eldre lagringer har bare typen, og de aller eldste bare rekkefølgen.

@@ -84,6 +84,14 @@ export class Terrain {
     for (const n of NEAR) this.wake(i + n.off);
     return got * AREA;
   }
+  // Løsner fast grunn i én rute uten å flytte den: dh meter går fra fast til løs, til det løse laget er max meter tykt. Fjell går tregere.
+  loosen(i, dh, max) {
+    if (this.locked(i)) return 0;
+    const d = Math.min(dh * (this.soil[i] <= this.rock[i] ? .35 : 1), max - this.loose[i]); if (d <= 1e-5) return 0;
+    const ore = this.oreHere(i);
+    this.soil[i] -= d; this.add(i, d, ore, 0);
+    return d * AREA;
+  }
   add(i, dh, oreFrac, gravelFrac) {
     const old = this.loose[i], sum = old + dh;
     this.ore[i] = (this.ore[i] * old + oreFrac * dh) / sum;

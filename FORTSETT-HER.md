@@ -120,7 +120,24 @@ Eldre lagringer lastes fortsatt, men passer dårlig til den nye økonomien. Nytt
 Satsene i dokumentet er lest som per time spilling og delt på fem, fordi et døgn i spillet varer tolv minutter: lån 0,1 %, leasing 0,24 % og leie 0,6 % per døgn.
 Leses de per døgn, blir leasing dyrere enn leie, og det kan ikke være meningen.
 
-Gjenstår i fase 2: størrelser på gravemaskin, bulldoser og hjullaster, og mindre startmaskiner. Modellene deres har faste mål og må bygges om slik dumperen er.
+### Fase 2, andre økt: størrelser, og nivåkurven på nytt
+
+- **Størrelsene** står i `js/sizes.js`, som både modellene og spillreglene leser: gravemaskin 14, 21, 36 og 70 t, bulldoser D4, D6 og D9, hjullaster L60, L120 og L220, og dumperne som før.
+- Modellene tegnes i grunnstørrelsen og forstørres med `k`. Fysikk, rekkevidde, gravedybde og løftehøyde får de virkelige målene. Se `Excavator`, `Dozer` og `Loader` i `js/machines.js`.
+- **Nytt spill starter med de minste:** gravemaskin 14 t (0,8 m³), dumper A25 og bulldoser D4 (3 m skjær).
+- **D9 har river:** hold mellomrom mens den kjører framover. Den løsner opptil 45 cm fast grunn bak maskinen (`Terrain.loosen`), også fjell, bare tregere.
+- **Oppgraderingene i verkstedet står i prosent** (skuffer, karmer, skjær, tanker), så de virker på alle størrelser. Skuffeoppgraderingen gjelder også hjullastere.
+- **Nivåkurven er lagt om.** Simulatoren fikk lære leasing og innbytte, og viste da at en spiller som leaser alt, nådde nivå 30 etter 21 timer. Nå er `XP` i `js/progress.js` tilpasset tidslinjen i GAME-DESIGN.md kapittel 7: A40 (nivå 10) etter rundt 12 timer, nivå 30 etter rundt 39. Nivåkravene på oppgraderingene er spredt på nytt, to per nivå tidlig.
+- Simulatoren ligger i `test/sim.mjs`. Testen krever nå at nivåene kommer innenfor tidsvinduene i designdokumentet.
+- Eldre lagringer beholder nivået sitt og maskinene sine: gravemaskinen blir 21 t, bulldoseren D6 og en hjullaster fra før blir L120.
+
+Dette er verdt å vite:
+
+- En spiller som aldri leaser, når bare nivå 20 på 40 timer i simulatoren. Tempoet er lagt etter en som bruker leasing.
+- Pausene mellom kjøp som øker inntekten er opptil 82 minutter tidlig, mot 45 før. Nivåene holder igjen nå. Tank, skjær, vals og bulldoser telles ikke i simulatoren og fyller noe av tiden.
+- Kassa på dumperne kan toppes langt over det den er merket for. I en test lå det 43 m³ i en A60 som skal ta 28. Det var slik før også, og er ikke rettet.
+
+Fase 2 er ferdig. Neste er fase 3: tomter og bygg som kan plasseres.
 
 - `js/grains.js`: løs masse som klumper i fysikkmotoren Rapier. Lasten på dumperen legger seg fast når den ligger rolig, og løsner ved støt, velt og tipping.
 - `js/progress.js`: historie i kapitler, kontrakter i tre størrelser, milepæler, malmpris, daglige utgifter og byggeprosjekter.

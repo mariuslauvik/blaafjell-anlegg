@@ -3,6 +3,7 @@
 // Prisene er justert mot simulatoren i test/economy.test.mjs, så det aldri går for lenge mellom kjøpene: malmen er satt til 400 kr (dokumentet: 320),
 // trinnene i verkstedet vokser med 1,42 (dokumentet: 1,5), og maskiner og bygg koster 40 % av dokumentets priser til lån og leie kommer i fase 2.
 import { LEDGE, VEIN, PLOT } from './world.js';
+export { EXCAVATORS, TRUCKS, DOZERS, LOADERS } from './sizes.js';
 
 /* Priser */
 export const PRICE = { ore: 400, gravel: 90, dirt: 20, tree: 150, gravelBuy: 120 };   // kroner per m³, og per tre
@@ -11,14 +12,21 @@ export const saleValue = (m, oreKr = PRICE.ore) => m.ore * oreKr + m.gravel * PR
 /* Maskinpark og forhandler (fase 2 i GAME-DESIGN.md). Maskiner kjøpes, selges, leases og leies, og firmaet kan eie flere av samme slag.
    need er firmanivået modellen krever. rent betyr at den kan leies per døgn, som er tenkt for maskiner du trenger til én jobb. */
 export const MODELS = [
-  { id: 'ex21', kind: 'excavator', name: 'Gravemaskin 21 t', price: 170000, need: 1, desc: 'Graver og laster med skuffe på 1,8 m³.' },
+  { id: 'ex14', kind: 'excavator', size: 0, name: 'Gravemaskin 14 t', price: 110000, need: 1, desc: 'Liten gravemaskin med skuffe på 0,8 m³.' },
+  { id: 'ex21', kind: 'excavator', size: 1, name: 'Gravemaskin 21 t', price: 210000, need: 5, desc: 'Skuffe på 1,8 m³ og lengre arm. Fyller en A25 i seks tak.' },
+  { id: 'ex36', kind: 'excavator', size: 2, name: 'Gravemaskin 36 t', price: 560000, need: 14, desc: 'Skuffe på 3,2 m³. Fyller en A40 i seks tak.' },
+  { id: 'ex70', kind: 'excavator', size: 3, name: 'Gravemaskin 70 t', price: 1920000, need: 26, desc: 'Gruvemaskin med skuffe på 6,5 m³. Fyller en A60 i fem tak.' },
   { id: 'a25', kind: 'truck', size: 0, name: 'Dumper A25', price: 140000, need: 1, desc: 'Leddumper som tar 10 m³.' },
-  { id: 'd6', kind: 'dozer', name: 'Bulldoser D6', price: 150000, need: 1, desc: 'Skyver masse og planerer med skjær på 4 m.' },
-  { id: 'roller', kind: 'roller', name: 'Vals', price: 150000, need: 4, rent: true, desc: 'Pakker løs masse til hard vei.' },
-  { id: 'l60', kind: 'loader', name: 'Hjullaster L60', price: 260000, need: 6, desc: 'Laster dumperen med 3,5 m³ i hvert tak.' },
-  { id: 'grader', kind: 'grader', name: 'Veihøvel', price: 290000, need: 9, rent: true, desc: 'Finplanerer vei og tomter i tynne lag.' },
   { id: 'a40', kind: 'truck', size: 1, name: 'Dumper A40', price: 310000, need: 10, desc: 'Større leddumper som tar 18 m³.' },
   { id: 'a60', kind: 'truck', size: 2, name: 'Dumper A60', price: 760000, need: 17, desc: 'Den største leddumperen, 28 m³.' },
+  { id: 'd4', kind: 'dozer', size: 0, name: 'Bulldoser D4', price: 95000, need: 1, desc: 'Liten bulldoser med skjær på 3 m.' },
+  { id: 'd6', kind: 'dozer', size: 1, name: 'Bulldoser D6', price: 185000, need: 7, desc: 'Skjær på 4 m og 70 % mer skyvekraft.' },
+  { id: 'd9', kind: 'dozer', size: 2, name: 'Bulldoser D9', price: 880000, need: 20, desc: 'Skjær på 5,5 m, og river bak som løsner fast grunn og fjell.' },
+  { id: 'l60', kind: 'loader', size: 0, name: 'Hjullaster L60', price: 260000, need: 6, desc: 'Laster dumperen med 2,5 m³ i hvert tak.' },
+  { id: 'l120', kind: 'loader', size: 1, name: 'Hjullaster L120', price: 520000, need: 13, desc: '4,5 m³ i hvert tak. Fyller en A40 i fire.' },
+  { id: 'l220', kind: 'loader', size: 2, name: 'Hjullaster L220', price: 1160000, need: 21, desc: '7 m³ i hvert tak. Fyller en A60 i fire.' },
+  { id: 'roller', kind: 'roller', name: 'Vals', price: 150000, need: 4, rent: true, desc: 'Pakker løs masse til hard vei.' },
+  { id: 'grader', kind: 'grader', name: 'Veihøvel', price: 290000, need: 9, rent: true, desc: 'Finplanerer vei og tomter i tynne lag.' },
   { id: 'drill', kind: 'drill', name: 'Borerigg', price: 380000, need: 18, rent: true, desc: 'Borer og lader hull som gir store kratre.' },
 ];
 // Satsene i GAME-DESIGN.md gjelder per time spilling. Et døgn i spillet varer tolv minutter, så her er de delt på fem.
@@ -29,24 +37,28 @@ const REQUIRED = ['excavator', 'truck', 'dozer'];   // firmaet kan ikke kvitte s
 /* Firmanivå: 30 nivåer i fem klasser. Poeng kommer av omsetning (1 per 100 kr) og av fullførte jobber. Et nytt nivå gir tilgang, ikke penger. */
 export const CLASSES = ['Enmannsfirma', 'Gravefirma', 'Entreprenør', 'Anleggsfirma', 'Storentreprenør'];
 export const MAX_LEVEL = 30;
-export const XP = [0, 0];   // XP[n] er poengene som trengs for nivå n. Hvert nivå krever en fjerdedel mer enn det forrige.
-for (let n = 2; n <= MAX_LEVEL; n++) XP[n] = Math.round(XP[n - 1] + 18.6 * 1.25 ** (n - 1));
+/* XP[n] er poengene som trengs for nivå n. Kurven er tilpasset med simulatoren i test/sim.mjs, slik at en spiller som bruker leasing,
+   får maskinene omtrent når tidslinjen i GAME-DESIGN.md sier: dumper A40 (nivå 10) etter rundt 12 timer og nivå 30 etter rundt 39.
+   Nivået er det som holder igjen de store maskinene nå som de kan leases for 8 % av prisen. Nivå 2 kommer raskt, så kontraktene åpner tidlig. */
+export const XP = [0, 0, 100];
+for (let n = 3; n <= MAX_LEVEL; n++) XP[n] = Math.round((3 * (n - 1) ** 3.2 + 240 * (n - 1)) / 10) * 10;
 export const className = n => CLASSES[Math.min(4, Math.floor((n - 1) / 6))];
 export const levelName = n => `${className(n)}, nivå ${n}`;
 
 /* Oppgraderinger: fem trinn hver, der hvert trinn koster 1,42 ganger det forrige. need er firmanivået trinnet krever. */
 const STEP_COST = [15000, 21500, 30000, 43000, 61000];
-const ladder = (id, name, levels, unit, need) => ({ id, name, levels, unit, cost: STEP_COST, need });
+const ladder = (id, name, levels, unit, need, about) => ({ id, name, levels, unit, cost: STEP_COST, need, about });
 export const UPGRADES = [
-  ladder('bucket', 'Større skuff', [1.8, 2.1, 2.5, 2.9, 3.4, 4.0], 'm³', [1, 5, 10, 16, 23]),
-  ladder('bed', 'Høyere karmer', [10, 11.5, 13, 15, 17.5, 20], 'm³', [1, 6, 11, 17, 24]),
-  ladder('tank', 'Større dieseltank', [100, 130, 160, 200, 250, 320], 'l', [1, 4, 9, 15, 22]),
-  ladder('hydraulics', 'Raskere hydraulikk', [100, 112, 125, 140, 155, 170], '%', [2, 7, 12, 18, 25]),
-  ladder('blade', 'Bredere skjær', [4, 4.4, 4.8, 5.3, 5.8, 6.4], 'm', [2, 6, 12, 19, 26]),
-  ladder('engine', 'Sterkere dumper', [100, 110, 120, 132, 145, 160], '%', [3, 8, 13, 19, 26]),
-  ladder('fuel', 'Dieselavtale', [18, 16.5, 15, 13.5, 12, 10.5], 'kr per liter', [5, 9, 14, 20, 27]),
-  ladder('blast', 'Billigere sprengstoff', [1500, 1300, 1100, 900, 700, 500], 'kr per ladning', [6, 11, 16, 21, 28]),
-  ladder('deal', 'Bedre malmpris', [0, 5, 10, 15, 20, 25], '%', [9, 13, 18, 24, 29]),
+  // Skuffer, karmer og skjær står i prosent av det maskinen har fra fabrikken, så de gjelder alle størrelser.
+  ladder('bucket', 'Større skuffer', [100, 117, 139, 161, 189, 222], '%', [1, 4, 7, 10, 16], 'Gjelder alle gravemaskiner og hjullastere.'),
+  ladder('bed', 'Høyere karmer', [100, 115, 130, 150, 175, 200], '%', [1, 4, 7, 11, 17], 'Gjelder alle dumpere.'),
+  ladder('tank', 'Større dieseltanker', [100, 130, 160, 200, 250, 320], '%', [1, 3, 6, 10, 15], 'Gjelder alle maskiner.'),
+  ladder('hydraulics', 'Raskere hydraulikk', [100, 112, 125, 140, 155, 170], '%', [2, 5, 8, 12, 18]),
+  ladder('blade', 'Bredere skjær', [100, 110, 120, 133, 145, 160], '%', [2, 5, 8, 12, 18], 'Gjelder alle bulldosere.'),
+  ladder('engine', 'Sterkere dumper', [100, 110, 120, 132, 145, 160], '%', [2, 5, 8, 13, 19]),
+  ladder('fuel', 'Dieselavtale', [18, 16.5, 15, 13.5, 12, 10.5], 'kr per liter', [3, 6, 9, 14, 20]),
+  ladder('blast', 'Billigere sprengstoff', [1500, 1300, 1100, 900, 700, 500], 'kr per ladning', [4, 7, 10, 14, 20]),
+  ladder('deal', 'Bedre malmpris', [0, 5, 10, 15, 20, 25], '%', [3, 6, 9, 15, 22]),
 ];
 
 /* Historien: oppdragene løses i rekkefølge, kapittel for kapittel. De betaler lite, men gir firmapoeng. */
@@ -61,7 +73,7 @@ export const MISSIONS = [
   { ch: 1, title: 'Vei opp brattkanten', text: 'Skjær og fyll en vei, og kjør dumperen opp på platået.', goal: 1, unit: '', get: g => +g.trucks.some(t => near(t, LEDGE, 8)), pay: 6000, mark: 'ledge' },
   { ch: 1, title: 'Fram til hovedåren', text: 'Fortsett veien og få dumperen helt opp til den blå åren.', goal: 1, unit: '', get: g => +g.trucks.some(t => near(t, VEIN, 13)), pay: 8000, mark: 'vein' },
   { ch: 2, title: 'Full drift', text: 'Nå er det bare å hente. Lever til sammen 60 m³ azuritt til mottaket.', goal: 60, unit: 'm³ malm', get: g => g.stats.ore, pay: 12000, mark: 'depot' },
-  { ch: 2, title: 'Et navn i bygda', text: 'Ta kontrakter og voks. Bli gravefirma, som er nivå 7.', goal: 7, unit: 'firmanivå', get: g => g.progress.rank, pay: 6000 },
+  { ch: 2, title: 'Et navn i bygda', text: 'Ta kontrakter og voks til firmanivå 4. Da åpner valsen hos forhandleren.', goal: 4, unit: 'firmanivå', get: g => g.progress.rank, pay: 6000 },
   { ch: 2, title: 'Verkstedkunde', text: 'Invester i maskinene. Kjøp tre oppgraderinger i verkstedet med B.', goal: 3, unit: 'oppgraderinger', get: g => g.progress.steps, pay: 5000 },
   { ch: 3, title: 'Hustomta', text: 'Kommunen vil bygge. Start prosjektet Enebolig i kontoret, og planer tomta med bulldoseren.', goal: 1, unit: '', get: g => +g.progress.plotDone, pay: 5000, mark: 'plot' },
   { ch: 3, title: 'Byggmesteren', text: 'Kjør grus fra gruslageret og tipp den på tomta, så reises eneboligen.', goal: 1, unit: 'bygg', get: g => g.progress.built, pay: 8000, mark: 'plot' },
@@ -139,7 +151,7 @@ export class Progress {
     this.sites = SITES.map(() => ({ stage: 0, gravel: 0, ore: 0, t: 0, tier: 1 }));   // stage: 0 planeres, 1 venter på materialer, 2 bygges, 3 ferdig
     this.project = -1;   // tomta som er i arbeid, eller -1
     // Maskinparken: hver maskin har et eget nummer, en modell og en eieform (own, lease eller rent). Firmaet starter med tre.
-    this.fleet = [{ uid: 1, model: 'ex21', how: 'own', start: true, cond: 1 }, { uid: 2, model: 'a25', how: 'own', start: true, cond: 1 }, { uid: 3, model: 'd6', how: 'own', start: true, cond: 1 }];
+    this.fleet = [{ uid: 1, model: 'ex14', how: 'own', start: true, cond: 1 }, { uid: 2, model: 'a25', how: 'own', start: true, cond: 1 }, { uid: 3, model: 'd4', how: 'own', start: true, cond: 1 }];   // de minste av hvert slag
     this.nextUid = 4; this.loan = 0;
   }
   // Alle inntekter går gjennom her, så firmaet vokser av alt spilleren tjener. rank er firmanivået, fra 1 til 30.
