@@ -1,5 +1,6 @@
 // Effekter som bygger på partiklene i debris.js: støv og gnister ved graving, og dynamitt med krater, ild, røyk og trykkbølge.
 import * as THREE from 'three';
+import { HALF, clamp } from './world.js';
 import { newMix } from './terrain.js';
 
 const rnd = () => Math.random() - .5, R = 4.6, DEPTH = 1.9;
@@ -40,15 +41,29 @@ export class Fx {
   }
   explode(c) {
     const w = this.w, t = w.t, mix = newMix(), d = this.dust, R = c.big ? 6.4 : 4.6, DEPTH = c.big ? 3.1 : 1.9;
-    // Krateret: dypest i midten. Fjell knuses like lett som jord, og alt som tas ut, kastes eller legges i en voll rundt.
+    const y0 = t.sample(c.x, c.z);   // bakken der ladningen ligger, før krateret tas ut. Klumpene kastes herfra
+    // Krateret: dypest i midten. Fjell knuses like lett som jord, og alt som tas ut, kastes eller legges utenfor.
+    // Løs masse som ligger i krateret, blåses ut i tillegg. Slik tar hver ladning like mye fast grunn, også når ras har lagt stein i bunnen av en grop.
     t.each(c.x, c.z, R, (i, dist) => {
-      const cut = DEPTH * (1 - (dist / R) ** 2); if (cut < .02) return;
-      const loose = Math.min(cut, t.loose[i]);
-      t.take(i, t.soil[i] <= t.rock[i] ? loose + (cut - loose) * 5 : cut, mix);
+      const fall = 1 - (dist / R) ** 2, cut = DEPTH * fall; if (cut < .02) return;
+      const blown = t.loose[i] * Math.min(1, fall * 3);
+      t.take(i, blown + (t.soil[i] <= t.rock[i] ? cut * 5 : cut), mix);
     });
-    const vol = mix.v;
-    this.debris.emit(mix, vol * .55, { x: c.x, y: c.y + .4, z: c.z }, { x: 0, y: 0, z: 0 }, R * .7, Math.max(.05, vol * .55 / 420), 15);
-    for (let k = 0, n = 12, part = mix.v / n; k < n; k++) { const a = k / n * 6.283; t.drop(c.x + Math.cos(a) * R * 1.15, c.z + Math.sin(a) * R * 1.15, 1.9, mix, part * 1.001); }
+    // Massen skal ut av hullet, ellers raser den tilbake og gropa slutter å bli dypere. Derfor letes kanten opp i tolv retninger:
+    // der bakken slutter å stige bratt utover fra ladningen. På flat mark er det kraterkanten, nede i en grop er det toppen av gropa.
+    const rim = []; let pit = 0;
+    for (let k = 0; k < 12; k++) {
+      const a = k / 12 * 6.283, ax = Math.cos(a), az = Math.sin(a), at = r => [clamp(c.x + ax * r, -HALF + 2, HALF - 2), clamp(c.z + az * r, -HALF + 2, HALF - 2)];
+      let edge = R, prev = t.sample(...at(R)), top = prev, calm = 0;
+      for (let r = R + .75; r < R + 30 && calm < 2.5; r += .75) { const h = t.sample(...at(r)); if (h - prev > .22) { edge = r; top = h; calm = 0; } else calm += .75; prev = h; }
+      rim.push([at, edge]); pit += Math.max(0, top - y0) / 12;
+    }
+    // På flat mark legges en voll rundt krateret. Fra en grop kastes mindre som klumper, og de får mer fart, så de kommer over kanten.
+    // Resten spres tynt i tre ringer utenfor gropa, for en haug på selve kanten raser bare ned igjen.
+    const vol = mix.v, deep = pit > 1, share = deep ? .3 : .55;
+    this.debris.emit(mix, vol * share, { x: c.x, y: y0 + .4, z: c.z }, { x: 0, y: 0, z: 0 }, R * .7, Math.max(.05, vol * share / 420), 15 + Math.min(9, pit * 1.5));
+    if (deep) for (let ring = 0, part = mix.v / 36; ring < 3; ring++) for (const [at, edge] of rim) t.drop(...at(edge + 3 + ring * 4.5), 3.2, mix, part * 1.001);
+    else for (let k = 0, part = mix.v / 12; k < 12; k++) t.drop(...rim[k][0](R * 1.15), 1.9, mix, part * 1.001);
     if (mix.v > 0) t.drop(c.x, c.z, R, mix, mix.v);
     const nat = w.nature;
     for (const tr of nat.trees) if (!tr.state && Math.hypot(tr.x - c.x, tr.z - c.z) < R * 2.6) nat.fell(tr, Math.atan2(tr.x - c.x, tr.z - c.z));
