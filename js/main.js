@@ -402,10 +402,16 @@ $('#shopBtn').onclick = () => toggleShop(); $('#shopClose').onclick = () => togg
 /* Forhandleren: kjøp, leasing og leie av maskiner, og salg av dem firmaet har */
 function drawDealer() {
   syncConds();
-  text('#dealerInfo', `${progress.fleet.length} av ${progress.slots} plasser i maskinparken er brukt.${progress.has('hall') ? '' : ' Maskinhallen gir seks til.'} Leasing og leie trekkes hvert døgn, som varer tolv minutter. Nå går det ${kr(progress.dayCost)} per døgn.`);
+  // Er maskinparken full, sier forhandleren det øverst og forteller hva som gir plass.
+  const full = progress.fleet.length >= progress.slots; $('#dealerInfo').classList.toggle('warn', full);
+  text('#dealerInfo', full
+    ? `Maskinparken er full: ${progress.fleet.length} av ${progress.slots} plasser er brukt. Selg eller lever tilbake en maskin nederst for å få plass til en ny.${progress.has('hall') ? '' : ' Maskinhallen gir seks plasser til.'}`
+    : `${progress.fleet.length} av ${progress.slots} plasser i maskinparken er brukt.${progress.has('hall') ? '' : ' Maskinhallen gir seks til.'} Leasing og leie trekkes hvert døgn, som varer tolv minutter. Nå går det ${kr(progress.dayCost)} per døgn.`);
   const sale = MODELS.map(m => {
     const btn = (how, label) => { const why = progress.cantAcquire(m.id, how); return `<button data-buy="${m.id}" data-how="${how}" ${why ? `disabled title="${why}"` : ''}>${label}</button>`; };
-    return `<li><div><b>${m.name}</b><small>${m.desc}${progress.rank < m.need ? ` Krever nivå ${m.need}.` : ''}</small></div><div class="acts">${btn('own', `Kjøp ${kr(m.price)}`)}${btn('lease', `Leas: ${kr(progress.startCost(m, 'lease'))} nå, ${kr(m.price * RATE.lease)} per døgn`)}${m.rent ? btn('rent', `Lei: ${kr(m.price * RATE.rent)} per døgn`) : ''}</div></li>`;
+    // Er alle knappene sperret, står grunnen under dem, så den ikke bare ligger i et verktøytips.
+    const whys = ['own', 'lease', ...(m.rent ? ['rent'] : [])].map(how => progress.cantAcquire(m.id, how)), why = whys.every(Boolean) ? whys.at(-1) : null;
+    return `<li><div><b>${m.name}</b><small>${m.desc}</small></div><div class="acts">${btn('own', `Kjøp ${kr(m.price)}`)}${btn('lease', `Leas: ${kr(progress.startCost(m, 'lease'))} nå, ${kr(m.price * RATE.lease)} per døgn`)}${m.rent ? btn('rent', `Lei: ${kr(m.price * RATE.rent)} per døgn`) : ''}${why ? `<small class="why">${why}</small>` : ''}</div></li>`;
   }).join('');
   const mine = progress.fleet.map(u => {
     const m = progress.model(u), why = progress.cantRelease(u.uid), how = u.how === 'own' ? 'Eid' : u.how === 'lease' ? `Leaset, ${kr(progress.dayFee(u))} per døgn` : `Leid, ${kr(progress.dayFee(u))} per døgn`;
