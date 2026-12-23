@@ -106,15 +106,23 @@ world.dozer = new Dozer(world, POCKET.x - 1, POCKET.z + 15, 2.6);
 world.machines.push(world.excavator, world.truck, world.dozer);
 active = world.excavator;
 
+// Bytter dumperen ut med en annen størrelse. Lasten, dieselen og plassen følger med.
+function swapTruck(k) {
+  const old = world.truck, i = world.machines.indexOf(old), load = old.bed.save(); debris.detachBed(old.bed); scene.remove(old.root);
+  const t = world.truck = new Truck(world, old.x, old.z, old.yaw, k); Object.assign(t, { gear: old.gear, fuel: old.fuel }); world.machines[i] = t;
+  if (active === old) active = t;
+  if (load.v > .05) debris.fillBed(t.bed, load);
+}
 function applyUpgrades() {
   world.excavator.cap = progress.value('bucket'); world.excavator.bucket.scale.setScalar(1 + progress.level.bucket * .16);
-  world.truck.setCap(progress.value('bed'));
-  world.truck.fmaxAll = 105e3 * progress.value('engine') / 100; world.truck.vtop = 9.5 * (1 + progress.level.engine * .12);
+  if (world.truck.k !== progress.value('dumper')) swapTruck(progress.value('dumper'));
+  world.truck.setCap(progress.value('bed') * world.truck.k ** 3);
+  world.truck.fmaxAll = 105e3 * world.truck.heavy * progress.value('engine') / 100; world.truck.vtop = 9.5 * (1 + progress.level.engine * .12);
   world.dozer.bladeW = progress.value('blade');
   if (progress.level.roller && !world.roller) { world.roller = new Roller(world, -58, 60, 2.4); world.machines.push(world.roller); drawFleet(); }
   if (progress.level.loader && !world.loader) { world.loader = new Loader(world, -64, 55, 2.4); world.machines.push(world.loader); drawFleet(); }
   world.excavator.hyd = progress.value('hydraulics') / 100;
-  for (const m of world.machines) { const full = m.fuel >= m.tank - .5; m.tank = progress.value('tank') * (m === world.truck ? 1.4 : 1); if (full) m.fuel = m.tank; }
+  for (const m of world.machines) { const full = m.fuel >= m.tank - .5; m.tank = progress.value('tank') * (m === world.truck ? 1.4 * m.k ** 2 : 1); if (full) m.fuel = m.tank; }
 }
 
 /* ---------- Styring ---------- */
@@ -350,8 +358,8 @@ function drawHud() {
 }
 function drawShop() {
   $('#shop ul').innerHTML = UPGRADES.map(u => {
-    const l = progress.level[u.id], cost = progress.price(u.id), now = u.unit ? `${u.levels[l]} ${u.unit}` : l ? 'Kjøpt' : 'Ikke kjøpt';
-    return `<li><div><b>${u.name}</b><small>${cost && u.unit ? `${now} til ${u.levels[l + 1]} ${u.unit}` : now}</small></div>` +
+    const l = progress.level[u.id], cost = progress.price(u.id), now = u.labels ? u.labels[l] : u.unit ? `${u.levels[l]} ${u.unit}` : l ? 'Kjøpt' : 'Ikke kjøpt';
+    return `<li><div><b>${u.name}</b><small>${cost && u.labels ? `${now} til ${u.labels[l + 1]}` : cost && u.unit ? `${now} til ${u.levels[l + 1]} ${u.unit}` : now}</small></div>` +
       (!cost ? '<small>Fullt utbygd</small>' : progress.locked(u.id) ? `<small class="lock">${kr(cost)}<br>Krever ${RANKS[u.rank[l]].name.toLowerCase()}</small>` : `<button data-id="${u.id}" ${cost > progress.money ? 'disabled' : ''}>${kr(cost)}</button>`) + '</li>';
   }).join('');
 }
@@ -427,7 +435,7 @@ $('#allKeys').innerHTML = [['W A S D', 'kjør'], ['Mus', 'sikt og grav'], ['Mell
   ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; ') + '<br>Håndkontroll: venstre spak kjører, avtrekkerne er gass og revers, høyre spak sikter eller dreier kameraet. A graver, B tømmer, Y bytter maskin, X bytter fart.';
 $('#shop ul').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !progress.buy(b.dataset.id)) return;
-  applyUpgrades(); drawShop(); sound.chime(); world.say(b.dataset.id === 'roller' ? 'Valsen står klar nede ved mottaket.' : b.dataset.id === 'loader' ? 'Hjullasteren står klar nede ved mottaket.' : 'Montert og klar.');
+  applyUpgrades(); drawShop(); sound.chime(); world.say(b.dataset.id === 'dumper' ? `${world.truck.name} er levert. Den står der den gamle sto.` : b.dataset.id === 'roller' ? 'Valsen står klar nede ved mottaket.' : b.dataset.id === 'loader' ? 'Hjullasteren står klar nede ved mottaket.' : 'Montert og klar.');
 });
 
 /* Merker i verden */
@@ -476,7 +484,8 @@ const store = () => { if (dirtySave) { dirtySave = false; return saveGame(snapsh
 function restore(o) {
   const levels = progress.level, goals = progress.goals, fresh = progress.sites; Object.assign(progress, o.progress);
   progress.sites = fresh.map((s, i) => ({ ...s, ...o.progress.sites?.[i] })); if (progress.plotDone && progress.sites[0].stage < 1) progress.sites[0].stage = 1;
-  if (!o.progress.v3 && o.progress.v2 && progress.step >= 11) progress.step++;   // historien fikk et nytt oppdrag på plass tolv progress.level = { ...levels, ...o.progress.level }; progress.goals = { ...goals, ...o.progress.goals }; Object.assign(world.stats, o.stats);
+  if (!o.progress.v3 && o.progress.v2 && progress.step >= 11) progress.step++;   // historien fikk et nytt oppdrag på plass tolv
+  progress.level = { ...levels, ...o.progress.level }; progress.goals = { ...goals, ...o.progress.goals }; Object.assign(world.stats, o.stats);
   // Eldre lagringer: historien har fått et nytt oppdrag på plass fire, og gamle kontrakter mangler størrelse og kunde.
   if (!o.progress.v2) { if (progress.step >= 3) progress.step++; progress.job = null; progress.offers = []; }
   if (o.progress.clock != null) clockT = o.progress.clock;

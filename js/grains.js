@@ -49,24 +49,30 @@ export class Grains {
   // Kassa er en fast form som følger dumperen. Klumpene ligger oppi, kastes rundt når den rister, og sklir ut når den tippes.
   attachBed(group, bed, open) {
     const body = this.rw.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()), b = { group, bed, open, body, parts: [], last: new THREE.Matrix4(), lastQ: new THREE.Quaternion(), inv: new THREE.Matrix4(), fresh: true, vel: new THREE.Vector3(), was: new THREE.Vector3(), jolt: 0, peak: 0, loose: false, jump: false };
-    const wall = (hx, hy, hz, x, y, z) => this.rw.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(.75), body);
-    wall(1.6, .3, 2.6, 0, -.3, 2.3); wall(1.9, 1.0, .3, 0, .975, 4.91);
+    const k = bed.k ?? 1, wall = (hx, hy, hz, x, y, z) => this.rw.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(.75), body);
+    wall(1.6 * k, .3, 2.6 * k, 0, -.3, 2.3 * k); wall(1.9 * k, 1.0 * k, .3, 0, .975 * k, 4.61 * k + .3);
     this.beds.push(b); this.resizeBed(bed);
+  }
+  // Tar bort kassa når dumperen byttes ut. Lasten som lå i den, tas ut av fysikken.
+  detachBed(bed) {
+    const b = this.beds.find(x => x.bed === bed); if (!b) return;
+    for (let n = this.items.length - 1; n >= 0; n--) if (this.items[n].bed === b || this.items[n].frozen === b) this.remove(n);
+    this.rw.removeRigidBody(b.body); this.beds.splice(this.beds.indexOf(b), 1);
   }
   // Karmene bygges på nytt når lasteplanet får en annen høyde.
   resizeBed(bed) {
     const b = this.beds.find(x => x.bed === bed); if (!b) return;
     for (const c of b.parts) this.rw.removeCollider(c, false);
-    const h = bed.wallH, wall = (hx, hy, hz, x, y, z) => this.rw.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(.75), b.body);
-    b.parts = [wall(.3, h / 2, 2.6, 1.61, h / 2, 2.3), wall(.3, h / 2, 2.6, -1.61, h / 2, 2.3)]; b.gate = wall(1.9, h / 2, .25, 0, h / 2, -.31); b.parts.push(b.gate);
+    const h = bed.wallH, k = bed.k ?? 1, wall = (hx, hy, hz, x, y, z) => this.rw.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(.75), b.body);
+    b.parts = [wall(.3, h / 2, 2.6 * k, 1.31 * k + .3, h / 2, 2.3 * k), wall(.3, h / 2, 2.6 * k, -1.31 * k - .3, h / 2, 2.3 * k)]; b.gate = wall(1.9 * k, h / 2, .25, 0, h / 2, -.06 * k - .25); b.parts.push(b.gate);
   }
   // Fyller kassa med klumper som ligger i ro, for eksempel når et spill lastes inn. Tåler også lasten fra eldre lagringer.
   fillBed(bed, o) {
     const b = this.beds.find(x => x.bed === bed); if (!b || !o) return;
     if (o.h) { const a = bed.wd / 8 * bed.ln / 14; let v = 0, ore = 0, gr = 0; for (let k = 0; k < o.h.length; k++) { v += o.h[k]; ore += o.h[k] * o.ore[k]; gr += o.h[k] * o.gravel[k]; } o = { v: v * a, ore: ore * a, gravel: gr * a }; }
     for (let n = this.items.length - 1; n >= 0; n--) if (this.items[n].bed === b) this.remove(n);
-    const count = Math.min(this.free.length, Math.round(o.v / (o.v > 12 ? .022 : .012))); if (count < 1) return;
-    const each = o.v / count, fo = o.ore / o.v, fg = o.gravel / o.v, step = Math.cbrt(each * .143) * 2.15; b.group.updateWorldMatrix(true, false);
+    const count = Math.min(this.free.length, Math.round(o.v / (o.v > 30 ? .04 : o.v > 12 ? .022 : .012))); if (count < 1) return;
+    const each = o.v / count, fo = o.ore / o.v, fg = o.gravel / o.v, step = Math.cbrt(each * .143) * 2.15 / (bed.k ?? 1); b.group.updateWorldMatrix(true, false);   // rutenettet regnes i modellens egne mål
     for (let k = 0, y = step * .55; k < count; y += step * .9) for (let z = .25; z < 4.45 && k < count; z += step) for (let x = -1.15; x <= 1.15 && k < count; x += step, k++) {
       L.set(x + rnd() * .03, y, z + rnd() * .03).applyMatrix4(b.group.matrixWorld);
       const p = Math.random(); this.spawn(each, p < fo ? each : 0, p >= fo && p < fo + fg ? each : 0, L.x, L.y, L.z, 0, 0, 0).bed = b;
@@ -140,7 +146,7 @@ export class Grains {
       const it = this.items[n], p = it.body.translation(); it.bed = it.frozen;
       if (!it.bed) for (const b of this.beds) {
         L.set(p.x, p.y, p.z).applyMatrix4(b.inv);
-        if (Math.abs(L.x) < 1.8 && L.z > -.5 && L.z < 5.2 && L.y > -.35 && L.y < b.bed.wallH + 2.4) { it.bed = b; break; }
+        if (Math.abs(L.x) < 1.8 && L.z > -.5 && L.z < 5.2 && L.y > -.35 && L.y < (b.bed.wallH + 2.4) / (b.bed.k ?? 1)) { it.bed = b; break; }
       }
       const b = it.bed;
       if (b) { b.v += it.v; b.ore += it.ore; b.gravel += it.gravel; }

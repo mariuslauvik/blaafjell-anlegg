@@ -418,18 +418,20 @@ export class Excavator extends Machine {
 
 export class Truck extends Machine {
   // Rammestyrt dumper: drift på alle seks hjul, brede lavtrykksdekk og et ledd midt på som styrer.
-  constructor(w, x, z, yaw) {
-    super(w, { mass: 13000, box: [2.6, 2.4, 7.6], comH: 1.0, clear: .7, top: 3.4 });
-    Object.assign(this, { name: 'Dumper', key: 'truck', cap: 10, tilt: 0, fmaxAll: 105e3, vtop: 9.5, gravelQueue: 0 });
+  // k er størrelsen: 1 er A25, 1,2 er A40 og 1,4 er A60. Modellen tegnes i grunnstørrelsen og forstørres, mens fysikken får de virkelige målene.
+  constructor(w, x, z, yaw, k = 1) {
+    super(w, { mass: 13000 * k ** 2.6, box: [2.6 * k, 2.4 * k, 7.6 * k], comH: 1.0 * k, clear: .7 * k, top: 3.4 * k });
+    const type = k > 1.3 ? 'A60' : k > 1.1 ? 'A40' : 'A25';
+    Object.assign(this, { name: 'Dumper ' + type, key: 'truck', k, heavy: k ** 2.6, cap: 10, tilt: 0, fmaxAll: 105e3 * k ** 2.6, vtop: 9.5, gravelQueue: 0 });
     // Stiv fjæring med lang vandring og høy bæreevne, så full last ikke legger understellet i bakken.
-    const o = { n: 6, freq: 3, zeta: .6, rest: .4, fmax: 17500, vmax: 13, muL: 1.15, maxK: 10 }, m = this.model, R = .76, HINGE = 1.2;
+    const o = { n: 6, freq: 3, zeta: .6, rest: .4 * k, fmax: 17500, vmax: 13, muL: 1.15, maxK: 10 }, m = this.model, R = .76, HINGE = 1.2;
     const f = this.frontG = new THREE.Group(); f.position.z = HINGE; m.add(f);
     this.vis = [];
     for (const [z, steers] of [[2.55, true], [-1.35, false], [-2.75, false]]) for (const s of [1, -1]) {
-      const wh = this.addWheel(s * 1.15, z, R, { ...o, steers }); wh.mark = .6; wh.float = .45;   // brede dekk synker lite i løs masse
+      const wh = this.addWheel(s * 1.15 * k, z * k, R * k, { ...o, steers }); wh.mark = .6 * k; wh.float = .45;   // brede dekk synker lite i løs masse
       this.vis.push([wh, steers ? wheel(f, R, .6, s * 1.15, R, z - HINGE) : wheel(m, R, .6, s * 1.15, R, z)]);
     }
-    this.ball(0, 1.8, 2.9, 1.5); this.ball(0, 1.7, 0, 1.45); this.ball(0, 1.7, -2.6, 1.45);
+    this.ball(0, 1.8 * k, 2.9 * k, 1.5 * k); this.ball(0, 1.7 * k, 0, 1.45 * k); this.ball(0, 1.7 * k, -2.6 * k, 1.45 * k);
     // Bakvogn: ramme, boggi, ledd og tippsylindre.
     box(m, DARK, 1.0, .34, 5.1, 0, 1.2, -1.45); put(m, new THREE.CylinderGeometry(.3, .3, .8, 18), STEEL, 0, 1.25, HINGE);
     for (const s of [-1, 1]) {
@@ -455,7 +457,7 @@ export class Truck extends Machine {
       box(f, DARK, .5, .06, 1.3, s * 1.02, 1.76, .45);
       for (const z of [-.15, .5, 1.1]) cyl(f, ORANGE, .03, .9, s * 1.25, 2.24, z);
       box(f, ORANGE, .05, .05, 1.3, s * 1.25, 2.7, .47); box(f, ORANGE, .05, .05, 1.3, s * 1.25, 2.3, .47);
-      box(f, DARK, .08, .34, .2, s * .86, 2.85, 1.25); decal(f, 'BLÅFJELL A60', 1.3, .26, s, s * .85, 2.02, 2.05);
+      box(f, DARK, .08, .34, .2, s * .86, 2.85, 1.25); decal(f, 'BLÅFJELL ' + type, 1.3, .26, s, s * .85, 2.02, 2.05);
     }
     this.cabin = { obj: f, pos: [0, 2.85, .62] };
     // Kassa er traulformet: skrå sider, høy frontvegg og en skjerm som går fram over hytta. Hengslet bakerst.
@@ -471,16 +473,18 @@ export class Truck extends Machine {
       decal(wl, 'BLÅFJELL', 1.7, .36, s, s * 1.535, .55, 2.9); lean(wl.children.at(-1));
     }
     this.gate = new THREE.Group(); b.add(this.gate); this.flap = put(this.gate, slab(1.31, 1.61, 1, .08), YEL, 0, -.5, 0);
-    this.bed = new Bed(b); w.grains.attachBed(b, this.bed, () => this.tilt > .1); this.setCap(10);
+    this.bed = new Bed(b); this.bed.wd *= k; this.bed.ln *= k; this.bed.k = k; w.grains.attachBed(b, this.bed, () => this.tilt > .1); this.setCap(10 * k ** 3);
+    m.scale.setScalar(k);
     this.place(x, z, yaw);
   }
   // Større plan betyr høyere karmer.
   setCap(cap) {
     const h = this.bed.wallH = cap / (this.bed.wd * this.bed.ln); this.cap = cap; this.w.grains.resizeBed(this.bed);
-    this.walls.scale.y = h; this.gate.position.set(0, h, -.06); this.flap.scale.y = h; this.flap.position.y = -h / 2;
+    const v = h / this.k;   // karmene tegnes i modellens egne mål
+    this.walls.scale.y = v; this.gate.position.set(0, v, -.06); this.flap.scale.y = v; this.flap.position.y = -v / 2;
   }
-  get rimY() { return this.y + 1.65 + this.bed.wallH; }
-  holds(x, z) { const [lx, lz] = this.local(x, z); return Math.abs(lx) < 1.25 && lz > -3.75 && lz < .85; }
+  get rimY() { return this.y + 1.65 * this.k + this.bed.wallH; }
+  holds(x, z) { const [lx, lz] = this.local(x, z); const k = this.k; return Math.abs(lx) < 1.25 * k && lz > -3.75 * k && lz < .85 * k; }
   control(dt, inp) {
     this.steer = lerp(this.steer, inp.steer * .6 / (1 + Math.abs(this.speed) * .12), 1 - Math.exp(-dt * 5));
     // Sperret drivverk: kraften går til de hjulene som har last, ikke til dem som henger i lufta.
@@ -491,7 +495,7 @@ export class Truck extends Machine {
     this.tilt = clamp(this.tilt + (inp.active && inp.dump ? .55 : -.8) * dt, 0, 1.02);
     if (this.gravelQueue > 0) {       // grus renner ned fra siloen
       const v = Math.min(this.gravelQueue, dt * 4); this.gravelQueue -= v;
-      this.point((Math.random() - .5) * 1.4, 6, -1.4 + (Math.random() - .5) * 2.6, C); this.w.pour({ v, ore: 0, gravel: v }, v, C, this.body.vel, .5, .04);
+      this.point((Math.random() - .5) * 1.4 * this.k, 6 * this.k, (-1.4 + (Math.random() - .5) * 2.6) * this.k, C); this.w.pour({ v, ore: 0, gravel: v }, v, C, this.body.vel, .5, .04);
     }
     this.body.setMass(this.baseMass + this.payload);
   }
@@ -499,7 +503,7 @@ export class Truck extends Machine {
     // Lasten er fysiske klumper som ligger i kassa. Når den tippes, sklir de ut av seg selv.
     this.bedG.rotation.x = -this.tilt; this.gate.rotation.x = this.tilt * 1.05; this.bedG.updateMatrixWorld(true);
     this.frontG.rotation.y = this.steer;   // forvogna svinger om leddet og tar framhjulene med seg
-    for (const [w, g] of this.vis) { g.position.y = w.at.y + this.comH - w.len; g.spin.rotation.x += (w.slipping && !w.braking ? w.thr * 9 : w.vf / w.r) * dt; }
+    for (const [w, g] of this.vis) { g.position.y = (w.at.y + this.comH - w.len) / this.k; g.spin.rotation.x += (w.slipping && !w.braking ? w.thr * 9 : w.vf / w.r) * dt; }
   }
   save() { return { ...super.save(), bed: this.bed.save() }; }
   restore(o) { super.restore(o); this.w.grains.fillBed(this.bed, o.bed); }
@@ -665,7 +669,7 @@ export class Loader extends Machine {
     const pull = 4 * 30e3 * (this.body.mass / this.baseMass) ** .45; let sum = 0; for (const w of this.wheels) sum += w.N;
     for (const w of this.wheels) { w.thr = inp.thr; w.fmax = sum > 1 ? pull * w.N / sum : pull / 4; w.vmax = this.vtop * (inp.thr < 0 ? .6 : 1) * this.pace; if (w.steers) w.steer = this.steer; }
     if (inp.active) this.lift = clamp(this.lift + inp.lift * dt * .55, 0, 1);
-    const t = this.w.t, edgeY = lerp(-.25, 3.5, this.lift); this.work = 0;
+    const t = this.w.t, edgeY = lerp(-.25, 4.9, this.lift); this.work = 0;
     // Skuffa fyller seg når den står lavt og maskinen kjører framover inn i massen. Løs masse går rett inn, fast grunn skrapes sakte.
     if (this.lift < .2 && this.speed > .15 && this.load.v < this.cap) {
       const e = this.point(0, edgeY, 4.35, C), before = this.load.v;
@@ -686,7 +690,7 @@ export class Loader extends Machine {
   after(dt) {
     this.frontG.rotation.y = this.steer;
     // Armene løfter, og skuffa holdes vannrett til den tømmes.
-    const a = lerp(.62, -.42, this.lift); this.arm.rotation.x = a;
+    const a = lerp(.62, -.86, this.lift); this.arm.rotation.x = a;
     this.bucket.rotation.x = -a + lerp(this.lift < .2 ? 0 : -.35, 1.15, this.open);
     this.fill.show(this.load, this.cap);
     for (const [w, g] of this.vis) { g.position.y = w.at.y + this.comH - w.len; g.spin.rotation.x += (w.slipping && !w.braking ? w.thr * 9 : w.vf / w.r) * dt; }
