@@ -539,9 +539,9 @@ export class Truck extends Machine {
   // Større plan betyr høyere karmer.
   setCap(cap) {
     if (this.rig) {
-      // Modellens kasse har fast form. Det som mangler på volumet, bygges på som karmer oppå den.
-      const b = this.bed, v = b.v, e = Math.max(0, cap - v.struck * this.k ** 3) / (v.topArea * this.k ** 3);
-      b.ext = e; b.wallH = (v.ry + e) * this.k; this.cap = cap; this.w.grains.resizeBed(b);
+      // Modellens kasse har fast form, og den får ingen påbygg. Kassa tar det den rommer opp til karmen pluss en topp, uansett oppgradering.
+      const b = this.bed, v = b.v, e = 0;
+      b.ext = e; b.wallH = (v.ry + e) * this.k; this.cap = Math.round(v.struck * this.k ** 3 * 1.25 * 10) / 10; this.w.grains.resizeBed(b);
       for (const o of this.boards) { const [w, d, x, z] = o.userData.at; o.visible = e > .02; o.scale.set(w, e || .01, d); o.position.set(x, v.ry + e / 2, z); }
       const t = this.tailBoard, [w, d, x, z] = t.userData.at, s = DUMPER_FIT.scale; t.visible = e > .02; t.scale.set(w, e / s || .01, d); t.position.set(x, .658 + e / s / 2, z);
       return;

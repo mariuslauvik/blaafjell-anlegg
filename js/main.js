@@ -53,6 +53,7 @@ const DAY = 720, cWarm = new THREE.Color(0xff8a4a), cNoon = new THREE.Color(0xff
 const lamp = new THREE.SpotLight(0xfff0d0, 0, 70, .7, .55, 1.2); scene.add(lamp, lamp.target);
 let clockT = .22, dayF = 1;   // 0 er soloppgang, 0,7 solnedgang
 const ramp = (a, b, x) => clamp((x - a) / (b - a), 0, 1);
+const ALWAYS_DAY = true;
 function daylight(dt) {
   clockT += dt / DAY;
   if (clockT >= 1) {   // nytt døgn: faste kostnader trekkes, og banken kan ta en maskin hvis kontoen er tom
@@ -60,7 +61,8 @@ function daylight(dt) {
     for (const uid of progress.newDay()) { const m = world.machines.find(x => x.uid === uid); if (m) removeMachine(m); }
     drawFleet(); dirtySave = true;
   }
-  const day = clockT < .7, th = Math.PI * (day ? clockT / .7 : (clockT - .7) / .3), el = Math.sin(th);
+  // Inntil videre er det alltid dag: lyset står stille midt på formiddagen. Klokka og døgnregningen går som før.
+  const lit = ALWAYS_DAY ? .3 : clockT, day = lit < .7, th = Math.PI * (day ? lit / .7 : (lit - .7) / .3), el = Math.sin(th);
   sunDir.set(-Math.cos(th) * .78, Math.max(.07, el * .8), .5).normalize();
   dayF = day ? ramp(.02, .3, el) : 0;
   sun.intensity = lerp(.3 + .4 * el, 3.4, dayF); sun.color.copy(day ? cWarm : cMoon); if (day) sun.color.lerp(cNoon, ramp(.1, .6, el));
