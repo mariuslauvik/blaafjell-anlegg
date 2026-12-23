@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { HALF, clamp, lerp } from './world.js';
 import { newMix } from './terrain.js';
 import { Body, stepVehicle, GRAV } from './physics.js';
-import { Bed, pebble } from './grains.js';
+import { Bed, pebble, vProfile } from './grains.js';
+import { loadModel, DumperRig, DozerRig } from './maskinmodeller.js';
 import { EXCAVATORS, TRUCKS, DOZERS, LOADERS } from './sizes.js';
 export { TRUCKS };
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -86,6 +87,7 @@ function dress(model) {
   });
 }
 const cyl = (p, m, r, l, x, y, z) => put(p, new THREE.CylinderGeometry(r, r, l, 16), m, x, y, z);
+const BOARD = new THREE.BoxGeometry(1, 1, 1);   // en planke på én meter hver vei, som strekkes til påbygde karmer
 // Sideprofil (z, y) som trekkes ut i bredden. Karosserideler får avrundede hjørner og myke kanter,
 // tynne plater (liten bevel) beholder skarpe hjørner.
 function prof(p, m, pts, w, x = 0, bevel = .07) {
@@ -167,6 +169,38 @@ function heap(p, w, d) {
 }
 const turn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 // Fartsmodus: toppfarten senkes, men trekkraften er den samme, så treg modus gir finkontroll med full kraft.
+/* Ferdige maskinmodeller. De ligger lokalt i mappa modeller/, som ikke følger med i repoet. Finnes fila, brukes modellen.
+   Mangler den, bygges maskinen av kode som før. Modellene lastes én gang før maskinene lages, og hver maskin får sin egen kopi av delene. */
+const READY = {};
+export async function loadMachineModels() {
+  if (new URLSearchParams(globalThis.location?.search).has('kodebygd')) return [];   // ?kodebygd i adressen gir de kodebygde maskinene, for sammenligning
+  await Promise.all([['dumper', 'modeller/cat_745c.glb'], ['dozer', 'modeller/dozer_d5k2.glb']].map(async ([key, url]) => { try { READY[key] = await loadModel(url); } catch { /* fila finnes ikke her */ } }));
+  if (READY.dozer) {
+    // Spillet modellen kommer fra, maler noen flater i etterkant. Her får de farge én gang: beltesko av stål og gult tak.
+    const steel = mat(0x2a2c2f, .62, .7);
+    READY.dozer.scene.traverse(o => {
+      if (/^hose_segment/.test(o.name)) o.visible = false;   // en mal som kildespillet kopierer til slanger, ikke en del av maskinen
+      if (!o.isMesh) return;
+      if (/^track_/.test(o.name) || /^track_/.test(o.parent?.name ?? '')) o.material = steel;
+      else if (o.material.name === 'materiale6') { o.material.vertexColors = false; o.material.color.setRGB(.8, .33, .02); o.material.needsUpdate = true; }
+    });
+  }
+  return Object.keys(READY);
+}
+function instance(key) {
+  const src = READY[key]; if (!src) return null;
+  const scene = src.scene.clone(true), parts = {}; scene.traverse(o => { parts[o.name] = o; });
+  return { scene, parts, rig: src.rig };
+}
+// Dumpermodellen er en større maskin enn dumperen i spillet. Med denne skalaen og forskyvningen står for- og bakakselen der fysikken har dem.
+const DUMPER_FIT = { scale: .8, z: 1.5, axles: [[2.574, 1.12], [-.958, 1.04], [-2.77, 1.04]], r: .778, bedAt: [0, 1.2984, -2.988] };
+// Kassa på modellen, i dumperens egne mål: tallene fra modellens innstillinger ganger skalaen.
+const DUMPER_BED = vProfile({ fh: .256, rh: 1.096, fy: .192, ky: 1.06, ry: 1.28, zf: 3.4, zc: .64, zl: -.928, rise: .48, lean: .511 });
+// Bulldosermodellen har smalere sporvidde enn bulldoseren i spillet. Med denne skalaen står beltene der fysikken har dem, og midten av beltene i maskinens midte.
+// pivot og edge er leddet til skyvearmen og eggen på skjæret i modellens egne mål (framover, opp). bz er eggen foran maskinens midte, blade skjærbredden.
+const DOZER_FIT = { scale: 1.32, y: .12, z: .652, bz: 3.7, pivot: [.116, .503], edge: [2.306, .145], blade: 2.89, cab: [0, 3.05, -.6], rear: -2.28 };   // y løfter modellen så beltekammene står på bakken
+DOZER_FIT.R = Math.hypot(DOZER_FIT.edge[0] - DOZER_FIT.pivot[0], DOZER_FIT.edge[1] - DOZER_FIT.pivot[1]); DOZER_FIT.a0 = Math.atan2(DOZER_FIT.edge[1] - DOZER_FIT.pivot[1], DOZER_FIT.edge[0] - DOZER_FIT.pivot[0]);
+const PAINT = mat(new THREE.Color().setRGB(.8, .33, .02), .55, .25);   // samme gule som modellene har i punktene
 export const GEARS = [['Treg', .35], ['Middels', .65], ['Rask', 1]];
 
 class Machine {
@@ -433,12 +467,14 @@ export class Truck extends Machine {
     super(w, { mass: 13000 * heavy, box: [2.6 * k, 2.4 * k, 7.6 * k], comH: 1.0 * k, clear: .7 * k, top: 3.4 * k });
     Object.assign(this, { name: 'Dumper ' + type, key: 'truck', size, k, capK, heavy, thirst: heavy ** .8, cap: 10, tilt: 0, fmaxAll: 105e3 * heavy, vtop: 9.5, gravelQueue: 0 });
     // Stiv fjæring med lang vandring og høy bæreevne, så full last ikke legger understellet i bakken.
-    const o = { n: 6, freq: 3, zeta: .6, rest: .4 * k, fmax: 17500, vmax: 13, muL: 1.15, maxK: 10 }, m = this.model, R = .76, HINGE = 1.2;
+    // Finnes den ferdige modellen, står akslene der modellen har dem. Ellers som på den kodebygde.
+    const got = instance('dumper'), rig = got && new DumperRig(got);
+    const o = { n: 6, freq: 3, zeta: .6, rest: .4 * k, fmax: 17500, vmax: 13, muL: 1.15, maxK: 10 }, m = this.model, R = rig ? DUMPER_FIT.r : .76, HINGE = 1.2;
     const f = this.frontG = new THREE.Group(); f.position.z = HINGE; m.add(f);
     this.vis = [];
-    for (const [z, steers] of [[2.55, true], [-1.35, false], [-2.75, false]]) for (const s of [1, -1]) {
-      const wh = this.addWheel(s * 1.15 * k, z * k, R * k, { ...o, steers }); wh.mark = .6 * k; wh.float = .45;   // brede dekk synker lite i løs masse
-      this.vis.push([wh, steers ? wheel(f, R, .6, s * 1.15, R, z - HINGE) : wheel(m, R, .6, s * 1.15, R, z)]);
+    for (const [i, [z, hx]] of (rig ? DUMPER_FIT.axles : [[2.55, 1.15], [-1.35, 1.15], [-2.75, 1.15]]).entries()) for (const s of [1, -1]) {
+      const steers = !i, wh = this.addWheel(s * hx * k, z * k, R * k, { ...o, steers }); wh.mark = .6 * k; wh.float = .45;   // brede dekk synker lite i løs masse
+      this.vis.push([wh, steers ? wheel(f, R, .6, s * hx, R, z - HINGE) : wheel(m, R, .6, s * hx, R, z)]);
     }
     this.ball(0, 1.8 * k, 2.9 * k, 1.5 * k); this.ball(0, 1.7 * k, 0, 1.45 * k); this.ball(0, 1.7 * k, -2.6 * k, 1.45 * k);
     // Bakvogn: ramme, boggi, ledd og tippsylindre.
@@ -482,18 +518,44 @@ export class Truck extends Machine {
       decal(wl, 'BLÅFJELL', 1.7, .36, s, s * 1.535, .55, 2.9); lean(wl.children.at(-1));
     }
     this.gate = new THREE.Group(); b.add(this.gate); this.flap = put(this.gate, slab(1.31, 1.61, 1, .08), YEL, 0, -.5, 0);
-    this.bed = new Bed(b); this.bed.wd *= k; this.bed.ln *= k; this.bed.k = k; w.grains.attachBed(b, this.bed, () => this.tilt > .1); this.setCap(10 * capK);
+    const frame = rig ? this.useModel(rig) : b;
+    this.bed = new Bed(frame); this.bed.wd *= k; this.bed.ln *= k; this.bed.k = k; if (rig) this.bed.v = DUMPER_BED;
+    w.grains.attachBed(frame, this.bed, () => this.tilt > .1); this.setCap(10 * capK);
     m.scale.setScalar(k);
     this.place(x, z, yaw);
   }
+  // Setter inn den ferdige modellen og skjuler de kodebygde delene. Kassa i fysikken får en egen ramme i modellens hengsel.
+  useModel(rig) {
+    const m = this.model, F = DUMPER_FIT, v = DUMPER_BED; for (const c of m.children) c.visible = false;
+    this.rig = rig; this.spin = [0, 0, 0, 0, 0, 0]; rig.scene.scale.setScalar(F.scale); rig.scene.position.z = F.z; m.add(rig.scene);
+    this.cabin = { obj: rig.p.front, pos: [0, 3.4, 1.75] };
+    const g = this.bedG = new THREE.Group(); g.position.set(...F.bedAt); m.add(g);
+    // Påbygde karmer oppå den faste karmen: to sider og front følger kassa, og den bakerste sitter på bakluka og svinger med den.
+    const len = v.zf + (v.ry - v.fy) * Math.tan(v.lean) - v.zl, plank = (p, w, d, x, z) => { const o = new THREE.Mesh(BOARD, PAINT); o.castShadow = o.receiveShadow = true; o.userData.at = [w, d, x, z]; p.add(o); return o; };
+    this.boards = [plank(g, .06, len, v.rh + .03, v.zl + len / 2), plank(g, .06, len, -v.rh - .03, v.zl + len / 2), plank(g, v.rh * 2 + .12, .06, 0, v.zl + len + .03)];
+    this.tailBoard = plank(rig.p.tailgate, 2.88, .07, 0, -1.742);
+    return g;
+  }
   // Større plan betyr høyere karmer.
   setCap(cap) {
+    if (this.rig) {
+      // Modellens kasse har fast form. Det som mangler på volumet, bygges på som karmer oppå den.
+      const b = this.bed, v = b.v, e = Math.max(0, cap - v.struck * this.k ** 3) / (v.topArea * this.k ** 3);
+      b.ext = e; b.wallH = (v.ry + e) * this.k; this.cap = cap; this.w.grains.resizeBed(b);
+      for (const o of this.boards) { const [w, d, x, z] = o.userData.at; o.visible = e > .02; o.scale.set(w, e || .01, d); o.position.set(x, v.ry + e / 2, z); }
+      const t = this.tailBoard, [w, d, x, z] = t.userData.at, s = DUMPER_FIT.scale; t.visible = e > .02; t.scale.set(w, e / s || .01, d); t.position.set(x, .658 + e / s / 2, z);
+      return;
+    }
     const h = this.bed.wallH = cap / (this.bed.wd * this.bed.ln); this.cap = cap; this.w.grains.resizeBed(this.bed);
     const v = h / this.k;   // karmene tegnes i modellens egne mål
     this.walls.scale.y = v; this.gate.position.set(0, v, -.06); this.flap.scale.y = v; this.flap.position.y = -v / 2;
   }
-  get rimY() { return this.y + 1.65 * this.k + this.bed.wallH; }
-  holds(x, z) { const [lx, lz] = this.local(x, z); const k = this.k; return Math.abs(lx) < 1.25 * k && lz > -3.75 * k && lz < .85 * k; }
+  get rimY() { return this.rig ? this.y + DUMPER_FIT.bedAt[1] * this.k + this.bed.wallH : this.y + 1.65 * this.k + this.bed.wallH; }
+  holds(x, z) {
+    const [lx, lz] = this.local(x, z), k = this.k, v = this.bed.v;
+    if (v) { const at = DUMPER_FIT.bedAt[2]; return Math.abs(lx) < v.rh * k && lz > (at + v.zl) * k && lz < (at + v.zf) * k; }
+    return Math.abs(lx) < 1.25 * k && lz > -3.75 * k && lz < .85 * k;
+  }
   control(dt, inp) {
     this.steer = lerp(this.steer, inp.steer * .6 / (1 + Math.abs(this.speed) * .12), 1 - Math.exp(-dt * 5));
     // Sperret drivverk: kraften går til de hjulene som har last, ikke til dem som henger i lufta.
@@ -511,6 +573,11 @@ export class Truck extends Machine {
   after(dt) {
     // Lasten er fysiske klumper som ligger i kassa. Når den tippes, sklir de ut av seg selv.
     this.bedG.rotation.x = -this.tilt; this.gate.rotation.x = this.tilt * 1.05; this.bedG.updateMatrixWorld(true);
+    if (this.rig) {   // den ferdige modellen stilles etter det fysikken har regnet ut: styring, tipp, hjulenes fjæring og rulling
+      const s = DUMPER_FIT.scale * this.k;
+      this.wheels.forEach((w, i) => { this.spin[i] += (w.slipping && !w.braking ? w.thr * 9 : w.vf / w.r) * dt; this.rig.wheels[i].position.y = (w.at.y + this.comH - w.len) / s; });
+      this.rig.update({ steer: this.steer, tilt: this.tilt / this.rig.maxTilt, spin: this.spin }); return;
+    }
     this.frontG.rotation.y = this.steer;   // forvogna svinger om leddet og tar framhjulene med seg
     for (const [w, g] of this.vis) { g.position.y = (w.at.y + this.comH - w.len) / this.k; g.spin.rotation.x += (w.slipping && !w.braking ? w.thr * 9 : w.vf / w.r) * dt; }
   }
@@ -521,12 +588,12 @@ export class Truck extends Machine {
 export class Dozer extends Machine {
   // size velger størrelsen fra DOZERS. Den største har river bak.
   constructor(w, x, z, yaw, size = 1) {
-    const { k, mass, blade, cap, type, ripper } = DOZERS[size], heavy = mass / 17000;
+    const { k, mass, blade, cap, type, ripper } = DOZERS[size], heavy = mass / 17000, got = instance('dozer'), rig = got && new DozerRig(got), bz = rig ? DOZER_FIT.bz : 2.85;   // modellen har skjæret lenger fram
     super(w, { mass, box: [2.7 * k, 2.6 * k, 4.4 * k], comH: .9 * k, clear: .5 * k, top: 3 * k });
-    Object.assign(this, { name: 'Bulldoser ' + type, key: 'dozer', size, k, heavy, thirst: heavy ** .8, baseBlade: blade, ram: 3, bz: 2.85 * k, blade: .5 * k, minBlade: -.55 * k, maxBlade: 1.3 * k, bladeA: 0, bladeW: blade, cap, grade: null, pushed: 0, bladeF: 0, relief: 0, rip: 0 });
+    Object.assign(this, { name: 'Bulldoser ' + type, key: 'dozer', size, k, heavy, thirst: heavy ** .8, baseBlade: blade, ram: 3, bz: bz * k, blade: .5 * k, minBlade: -.55 * k, maxBlade: 1.3 * k, bladeA: 0, bladeW: blade, cap, grade: null, pushed: 0, bladeF: 0, relief: 0, rip: 0 });
     this.addTracks(1.15 * k, [-1.6, -.55, .55, 1.6].map(z => z * k), { freq: 3.5, zeta: .8, rest: .22 * k, fmax: 34e3 * heavy, vmax: 3.2, muF: 1.9, muL: 1.6, mark: .62 * k });   // høye beltekammer: mye grep
     this.ball(0, 1.4 * k, .6 * k, 1.6 * k); this.ball(0, 1.4 * k, -1.2 * k, 1.6 * k);
-    for (const s of [-1.3, 0, 1.3]) this.ball(s * k, .9 * k, 2.75 * k, .85 * k);
+    for (const s of [-1.3, 0, 1.3]) this.ball(s * k, .9 * k, (bz - .1) * k, .85 * k);
     const r = this.model;
     this.rollTracks = [track(r, 1.15, 4.4, .55, .62), track(r, -1.15, 4.4, .55, .62)];
     prof(r, YEL, [[-1.9, .6], [-1.9, 1.75], [.1, 1.75], [2.0, 1.6], [2.1, .7]], 1.6);
@@ -549,8 +616,16 @@ export class Dozer extends Machine {
     for (const s of [-1, 1]) { prof(b, DARK, [[-.2, .42], [-.2, .62], [2.6, .5], [2.6, .28]], .18, s * 1.62, .01); put(b, new THREE.CylinderGeometry(.06, .06, 1.5, 10).rotateX(1.1), ROD, s * .7, 1.1, 1.9); }
     this.guide = new THREE.Mesh(new THREE.PlaneGeometry(4, 26).rotateX(-Math.PI / 2).translate(0, 0, 13), new THREE.MeshBasicMaterial({ color: 0x3aa0ff, transparent: true, opacity: .22, depthWrite: false, side: THREE.DoubleSide }));
     this.guide.rotation.order = 'YXZ'; this.guide.visible = false; w.scene.add(this.guide);
+    if (rig) this.useModel(rig);
     r.scale.setScalar(k);
     this.place(x, z, yaw);
+  }
+  // Setter inn den ferdige modellen og skjuler de kodebygde delene. Riveren beholdes, og flyttes til modellens bakende.
+  useModel(rig) {
+    const m = this.model, F = DOZER_FIT; for (const c of m.children) if (c !== this.ripG) c.visible = false;
+    this.rig = rig; rig.scene.scale.setScalar(F.scale); rig.scene.position.set(0, F.y, F.z); m.add(rig.scene);
+    const cab = new THREE.Group(); cab.position.set(...F.cab); m.add(cab); this.cabin = { obj: cab, pos: [0, 0, 0] };
+    if (this.ripG) this.ripG.position.z = F.rear - .22;
   }
   toggleGrade() { this.grade = this.grade ? null : { x: this.x, z: this.z, y: this.y, yaw: this.yaw, s: 0 }; }
   planeY(x, z) { const g = this.grade; return g.y + g.s * ((x - g.x) * Math.sin(g.yaw) + (z - g.z) * Math.cos(g.yaw)); }
@@ -616,6 +691,12 @@ export class Dozer extends Machine {
     this.side = this.side ?? [0, 0];
     this.wheels.forEach(w => { this.side[w.side > 0 ? 0 : 1] += w.vf * dt / 4; });
     this.rollTracks.forEach((f, i) => f(this.side[i]));
+    if (this.rig) {
+      // Modellen stilles etter fysikken: beltene etter hvor langt de har gått, og skyvearmen etter høyden på eggen.
+      const F = DOZER_FIT, s = F.scale * this.k, lift = (Math.asin(clamp((this.blade / s - F.pivot[1]) / F.R, -.95, .95)) - F.a0) * 57.2958;
+      this.rig.p.d5_blade.scale.y = this.bladeW / (F.blade * s);
+      this.rig.update({ left: -this.side[0] / s, right: -this.side[1] / s, lift, angle: this.bladeA * 57.2958, tilt: 0 });
+    }
   }
 }
 

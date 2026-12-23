@@ -6,7 +6,7 @@ import { Dust } from './debris.js';
 import { Grains } from './grains.js';
 import { Landscape, makeSky } from './landscape.js';
 import { Nature } from './nature.js';
-import { Excavator, Truck, Dozer, Roller, Loader, Grader, Drill, useSoilMap, GEARS } from './machines.js';
+import { Excavator, Truck, Dozer, Roller, Loader, Grader, Drill, useSoilMap, GEARS, loadMachineModels } from './machines.js';
 import { buildSite, SHED } from './site.js';
 import { Progress, XP, UPGRADES, MISSIONS, CHAPTERS, GOALS, TIERS, REROLL, PRICE, SITES, MODELS, RATE, siteShare, saleValue, levelName, nextUnlock, tierCost, jobText, jobUnit, jobDone } from './progress.js';
 import { Sound } from './sound.js';
@@ -136,6 +136,7 @@ function syncFleet() {
 }
 // Tilstanden ligger på maskinen. Den kopieres til maskinparken før noe regnes ut fra den.
 const syncConds = () => { for (const u of progress.fleet) { const m = world.machines.find(x => x.uid === u.uid); if (m) u.cond = m.cond; } };
+await loadMachineModels();   // ferdige modeller som ligger lokalt. Finnes de ikke, bygges maskinene av kode
 syncFleet(); applyUpgrades(); active = world.machines[0];
 
 // Oppgraderingene fra verkstedet legges oppå det hver maskin har fra fabrikken, så de virker på alle størrelser.

@@ -1,2 +1,4 @@
 blaafjell-anlegg.zip
 .DS_Store
+# Maskinmodeller som bare ligger lokalt og ikke skal deles
+modeller/

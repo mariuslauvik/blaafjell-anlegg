@@ -139,6 +139,20 @@ Dette er verdt å vite:
 
 Fase 2 er ferdig. Neste er fase 3: tomter og bygg som kan plasseres.
 
+### Ferdige maskinmodeller (bare lokalt)
+
+- Dumperen og bulldoseren kan bruke ferdige modeller som ligger i `modeller/`. Mappa står i `.gitignore`: modellene kommer fra moder til et annet spill og skal ikke i repoet eller deles.
+- Finnes filene, brukes modellene. Mangler de, bygges maskinene av kode som før. `?kodebygd` i adressen tvinger fram de kodebygde.
+- Riggkoden ligger i `js/maskinmodeller.js`. Tilpasningen til fysikken står i `DUMPER_FIT` og `DOZER_FIT` i `js/machines.js`: skala, forskyvning, aksler og skjær.
+- Dumperkassa er V-formet i klumpfysikken (`vProfile` og `buildV` i `js/grains.js`). Det som mangler på volumet, bygges på som karmer oppå modellens kasse.
+- Kilde, konverterer og notat ligger i `../modell-test/`. Gravemaskinen og de to store bulldoserne mangler der.
+- Kjente mangler: tippsylinderen har fast lengde, modellene har ikke slitt lakk, og de bærer merkenavn.
+
+### Sprengning
+
+- Massen fra en ladning legges utenfor gropkanten, og løs stein i krateret blåses ut. Gropa blir dypere for hver ladning i stedet for å stoppe på tre til fem meter.
+- Vannflaten tegnes ikke inne på kartet, bortsett fra ved innsjøen i hjørnet.
+
 - `js/grains.js`: løs masse som klumper i fysikkmotoren Rapier. Lasten på dumperen legger seg fast når den ligger rolig, og løsner ved støt, velt og tipping.
 - `js/progress.js`: historie i kapitler, kontrakter i tre størrelser, milepæler, malmpris, daglige utgifter og byggeprosjekter.
 - `js/builds.js`: tomtene og byggene. `js/person.js`: arbeideren til fots (Enter går ut og inn).

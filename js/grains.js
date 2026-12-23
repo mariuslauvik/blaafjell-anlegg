@@ -23,6 +23,17 @@ export function grainColor(c, ore, gravel) {
   return c.multiplyScalar(.6 + Math.random() * .65);
 }
 
+// En V-formet kasse, slik en leddumper har: smal bunn, skrå sider opp til en knekk, rette sider derfra til karmen,
+// en frontvegg som heller framover, og en renne som stiger mot leppa bak. Målene står i kassas egne enheter, med nullpunktet i hengslet:
+// fh og rh er halve bredden i bunnen og ved karmen, fy, ky og ry høyden på bunnen, knekken og karmen, zf, zc og zl fronten, starten på renna og leppa.
+// half(y) gir halve bredden i høyden y, floorAt(z) bunnen i lengden z, struck volumet opp til karmen og topArea åpningen øverst.
+export function vProfile(p) {
+  const half = y => p.fh + (p.rh - p.fh) * Math.min(1, Math.max(0, (y - p.fy) / (p.ky - p.fy)));
+  const floorAt = z => p.fy + p.rise * Math.min(1, Math.max(0, (p.zc - z) / (p.zc - p.zl)));
+  const tan = Math.tan(p.lean), d = .02; let struck = 0;
+  for (let z = p.zl + d / 2; z < p.zf + (p.ry - p.fy) * tan; z += d) for (let y = floorAt(Math.min(z, p.zf)) + d / 2; y < p.ry; y += d) if (z < p.zf + (y - p.fy) * tan) struck += 2 * half(y) * d * d;
+  return { ...p, half, floorAt, struck, topArea: 2 * p.rh * (p.zf + (p.ry - p.fy) * tan - p.zl) };
+}
 // Det som ligger på lasteplanet akkurat nå. Tallene oppdateres av Grains hver gang klumpene er flyttet.
 export class Bed {
   constructor(group) { Object.assign(this, { g: group, wd: 2.5, ln: 4.6, wallH: .87, volume: 0, oreVolume: 0, gravelVolume: 0 }); }
@@ -50,7 +61,7 @@ export class Grains {
   attachBed(group, bed, open) {
     const body = this.rw.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()), b = { group, bed, open, body, parts: [], last: new THREE.Matrix4(), lastQ: new THREE.Quaternion(), inv: new THREE.Matrix4(), fresh: true, vel: new THREE.Vector3(), was: new THREE.Vector3(), jolt: 0, peak: 0, loose: false, jump: false };
     const k = bed.k ?? 1, wall = (hx, hy, hz, x, y, z) => this.rw.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(.75), body);
-    wall(1.6 * k, .3, 2.6 * k, 0, -.3, 2.3 * k); wall(1.9 * k, 1.0 * k, .3, 0, .975 * k, 4.61 * k + .3);
+    if (!bed.v) { wall(1.6 * k, .3, 2.6 * k, 0, -.3, 2.3 * k); wall(1.9 * k, 1.0 * k, .3, 0, .975 * k, 4.61 * k + .3); }   // bunn og frontvegg i en kassa som er en boks
     this.beds.push(b); this.resizeBed(bed);
   }
   // Tar bort kassa når dumperen byttes ut. Lasten som lå i den, tas ut av fysikken.
@@ -63,8 +74,26 @@ export class Grains {
   resizeBed(bed) {
     const b = this.beds.find(x => x.bed === bed); if (!b) return;
     for (const c of b.parts) this.rw.removeCollider(c, false);
+    if (bed.v) return this.buildV(b);
     const h = bed.wallH, k = bed.k ?? 1, wall = (hx, hy, hz, x, y, z) => this.rw.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(.75), b.body);
     b.parts = [wall(.3, h / 2, 2.6 * k, 1.31 * k + .3, h / 2, 2.3 * k), wall(.3, h / 2, 2.6 * k, -1.31 * k - .3, h / 2, 2.3 * k)]; b.gate = wall(1.9 * k, h / 2, .25, 0, h / 2, -.06 * k - .25); b.parts.push(b.gate);
+  }
+  // Den V-formede kassa bygges av skrå plater. ext er påbygde karmer over den faste karmen, i kassas egne enheter.
+  buildV(b) {
+    const { fh, rh, fy, ky, ry, zf, zc, zl, rise, lean } = b.bed.v, k = b.bed.k ?? 1, top = ry + (b.bed.ext ?? 0), T = .15;
+    const plate = (hx, hy, hz, x, y, z, axis, ang = 0) => this.rw.createCollider(RAPIER.ColliderDesc.cuboid(hx * k, hy * k, hz * k).setTranslation(x * k, y * k, z * k)
+      .setRotation({ x: axis === 'x' ? Math.sin(ang / 2) : 0, y: 0, z: axis === 'z' ? Math.sin(ang / 2) : 0, w: Math.cos(ang / 2) }).setFriction(.75), b.body);
+    const zEnd = zf + (top - fy) * Math.tan(lean) + .3, zLen = (zEnd - zl) / 2 + .1, zMid = (zEnd + zl) / 2, parts = [];
+    parts.push(plate(fh + .1, T, (zf - zc) / 2 + .2, 0, fy - T, (zf + zc) / 2));                                             // bunnen
+    const sl = Math.hypot(rh - fh, ky - fy), a = Math.atan2(ky - fy, rh - fh);
+    for (const s of [1, -1]) parts.push(plate(sl / 2 + .1, T, zLen, s * ((fh + rh) / 2 + Math.sin(a) * T), (fy + ky) / 2 - Math.cos(a) * T, zMid, 'z', s * a));   // de skrå sidene
+    for (const s of [1, -1]) parts.push(plate(T, (top - ky) / 2 + .02, zLen, s * (rh + T), (ky + top) / 2, zMid));           // rette sider over knekken, med påbygg
+    const H = (top - fy) / Math.cos(lean) + .3;
+    parts.push(plate(rh + .3, H / 2, T, 0, fy + Math.cos(lean) * H / 2 - Math.sin(lean) * T, zf + Math.sin(lean) * H / 2 + Math.cos(lean) * T, 'x', lean));   // frontveggen
+    const cl = Math.hypot(zc - zl, rise), ca = Math.atan2(rise, zc - zl);
+    parts.push(plate(rh, T, cl / 2 + .1, 0, fy + rise / 2 - Math.cos(ca) * T, (zc + zl) / 2 - Math.sin(ca) * T, 'x', ca));   // renna bak
+    b.gate = plate(rh + .2, (top - fy - rise) / 2 + .1, .1, 0, (fy + rise + top) / 2, zl - .1); parts.push(b.gate);          // bakluka
+    b.parts = parts;
   }
   // Fyller kassa med klumper som ligger i ro, for eksempel når et spill lastes inn. Tåler også lasten fra eldre lagringer.
   fillBed(bed, o) {
@@ -73,9 +102,15 @@ export class Grains {
     for (let n = this.items.length - 1; n >= 0; n--) if (this.items[n].bed === b) this.remove(n);
     const count = Math.min(this.free.length, Math.round(o.v / (o.v > 30 ? .04 : o.v > 12 ? .022 : .012))); if (count < 1) return;
     const each = o.v / count, fo = o.ore / o.v, fg = o.gravel / o.v, step = Math.cbrt(each * .143) * 2.15 / (bed.k ?? 1); b.group.updateWorldMatrix(true, false);   // rutenettet regnes i modellens egne mål
-    for (let k = 0, y = step * .55; k < count; y += step * .9) for (let z = .25; z < 4.45 && k < count; z += step) for (let x = -1.15; x <= 1.15 && k < count; x += step, k++) {
-      L.set(x + rnd() * .03, y, z + rnd() * .03).applyMatrix4(b.group.matrixWorld);
-      const p = Math.random(); this.spawn(each, p < fo ? each : 0, p >= fo && p < fo + fg ? each : 0, L.x, L.y, L.z, 0, 0, 0).bed = b;
+    // Lag for lag fra bunnen. I en V-formet kasse følger hvert lag bredden i den høyden, og renna bak holdes fri.
+    const v = bed.v, z0 = v ? v.zl + .25 : .25, z1 = v ? v.zf - .1 : 4.45;
+    for (let k = 0, y = (v ? v.fy : 0) + step * .55; k < count; y += step * .9) for (let z = z0; z < z1 && k < count; z += step) {
+      if (v && y < v.floorAt(z) + step * .4) continue;
+      const hw = v ? Math.max(0, v.half(y) - step * .45) : 1.15;
+      for (let x = -hw; x <= hw && k < count; x += step, k++) {
+        L.set(x + rnd() * .03, y, z + rnd() * .03).applyMatrix4(b.group.matrixWorld);
+        const p = Math.random(); this.spawn(each, p < fo ? each : 0, p >= fo && p < fo + fg ? each : 0, L.x, L.y, L.z, 0, 0, 0).bed = b;
+      }
     }
     b.fresh = true;
   }
@@ -146,7 +181,8 @@ export class Grains {
       const it = this.items[n], p = it.body.translation(); it.bed = it.frozen;
       if (!it.bed) for (const b of this.beds) {
         L.set(p.x, p.y, p.z).applyMatrix4(b.inv);
-        if (Math.abs(L.x) < 1.8 && L.z > -.5 && L.z < 5.2 && L.y > -.35 && L.y < (b.bed.wallH + 2.4) / (b.bed.k ?? 1)) { it.bed = b; break; }
+        const v = b.bed.v, hx = v ? v.rh + .5 : 1.8, za = v ? v.zl - .5 : -.5, zb = v ? v.zf + 1.4 : 5.2, ya = v ? v.fy - .4 : -.35;   // rommet som regnes som kassa
+        if (Math.abs(L.x) < hx && L.z > za && L.z < zb && L.y > ya && L.y < (b.bed.wallH + 2.4) / (b.bed.k ?? 1)) { it.bed = b; break; }
       }
       const b = it.bed;
       if (b) { b.v += it.v; b.ore += it.ore; b.gravel += it.gravel; }
