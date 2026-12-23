@@ -670,7 +670,7 @@ function guestStep(dt) {
 function mpInfo(t) { $('#mpInfo').textContent = t; }
 async function mpHost(code = Array.from({ length: 5 }, () => 'abcdefghjkmnpqrstuvwxyz23456789'[Math.random() * 31 | 0]).join('')) {
   if (net.mode) return; mpInfo('Kobler til …');
-  try { await net.hostGame(code); mpInfo(`Du er vert. Koden er ${code.toUpperCase()}. Lenke til den som skal bli med: ${location.origin}${location.pathname}?bli=${code}`); $('#mpHost').disabled = $('#mpJoin').disabled = true; }
+  try { await net.hostGame(code); mpInfo(`Du er vert. Koden er ${code.toUpperCase()}. Lenke til den som skal bli med: ${['localhost', '127.0.0.1'].includes(location.hostname) ? 'https://mariuslauvik.github.io/blaafjell-anlegg/' : location.origin + location.pathname}?bli=${code}`); $('#mpHost').disabled = $('#mpJoin').disabled = true; }
   catch (e) { mpInfo('Fikk ikke startet: ' + (e.message ?? e.type ?? e)); }
 }
 async function mpJoin(code) {
