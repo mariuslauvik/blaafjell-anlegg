@@ -21,11 +21,11 @@
 
 <div id="hud">
   <div id="topleft">
-    <section id="mission" aria-live="polite"><h2></h2><p></p><div class="bar"><i></i></div><small></small></section>
-    <section id="work"><div id="job" hidden><b></b><div class="bar"><i></i></div><small></small></div><button id="jobsBtn">Kontrakter <kbd>O</kbd></button></section>
+    <section id="mission" aria-live="polite"><b id="chapter"></b><h2></h2><p></p><div class="bar"><i></i></div><small></small></section>
+    <section id="work"><div id="job" hidden><b></b><div class="bar"><i></i></div><small></small></div><button id="jobsBtn">Kontor <kbd>O</kbd></button></section>
     <p id="keys" hidden></p>
   </div>
-  <section id="purse"><strong id="money"></strong><div id="rank"><b></b><div class="bar"><i></i></div><small id="clock"></small></div><button id="shopBtn">Verksted <kbd>B</kbd></button></section>
+  <section id="purse"><strong id="money"></strong><div id="rank"><b></b><div class="bar"><i></i></div><small id="clock"></small><small id="oreTxt"></small></div><button id="shopBtn">Verksted <kbd>B</kbd></button></section>
   <canvas id="map" width="170" height="170" aria-label="Kart"></canvas>
   <p id="msg" role="status"></p>
   <section id="dash">
@@ -55,7 +55,9 @@
   </section>
 </div>
 <section id="shop" hidden aria-label="Verksted"><header><h2>Verksted</h2><button id="shopClose">Lukk</button></header><ul></ul></section>
-<section id="jobs" hidden aria-label="Kontrakter"><header><h2>Kontrakter</h2><button id="jobsClose">Lukk</button></header><p id="streak"></p><ul></ul></section>
+<section id="jobs" hidden aria-label="Kontor"><header><h2>Kontor</h2><button id="jobsClose">Lukk</button></header>
+  <nav id="tabs"><button data-tab="jobs" aria-pressed="true">Kontrakter</button><button data-tab="story" aria-pressed="false">Historien</button><button data-tab="goals" aria-pressed="false">Milepæler</button></nav>
+  <p id="streak"></p><ul></ul><div id="jobsFoot"></div></section>
 <section id="pause" hidden aria-label="Pause">
   <h2>Pause</h2>
   <button id="resume">Fortsett</button>

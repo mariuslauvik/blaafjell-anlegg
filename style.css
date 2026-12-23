@@ -57,6 +57,15 @@ kbd{font:600 14px/1 Barlow,sans-serif;padding:3px 6px;border-radius:4px;backgrou
 #shop header button{background:rgba(255,246,234,.14);color:var(--ink)}
 #shop ul{list-style:none}#shop li{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 0;border-top:1px solid rgba(255,246,234,.16)}
 #shop li b{display:block}#shop li button{flex:none}
+#chapter{font:700 13px/1 var(--head);letter-spacing:.12em;text-transform:uppercase;color:var(--yellow)}
+#jobs{width:min(560px,calc(100vw - 32px))}
+#tabs{display:flex;gap:6px;margin:8px 0}#tabs button{min-height:36px;background:rgba(255,246,234,.12);color:var(--ink)}#tabs button[aria-pressed=true]{background:var(--yellow);color:#2a1408}
+#jobs li.done{opacity:.55}#jobs li.now b{color:var(--yellow)}#jobs li.head{border-top:0;padding-bottom:2px;font:700 14px/1 var(--head);letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+#jobs .tier{display:inline-block;margin-right:8px;padding:1px 8px;border-radius:9px;background:rgba(255,246,234,.16);font:700 12px/1.5 var(--head);letter-spacing:.08em;text-transform:uppercase}
+#jobs .tier.t2{background:var(--yellow);color:#2a1408}#jobs .tier.t1{background:#8fd46b;color:#0d2408}
+#jobs li .bar{margin-top:6px;height:6px}#jobs li>div{flex:1}
+#jobsFoot{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}#jobsFoot button{min-height:36px;background:rgba(255,246,234,.14);color:var(--ink)}
+#oreTxt.up{color:#8fd46b}#oreTxt.down{color:#ffb59c}
 /* Nytt HUD: instrumentklynge nede til høyre, kart nede til venstre, og tastehjelp som åpnes med H. */
 #map{left:0;right:auto;border-radius:10px;border:2px solid rgba(255,246,234,.25);box-shadow:0 6px 24px rgba(0,0,0,.45)}
 #dash{left:auto;right:0;width:auto;padding:0;background:none;display:grid;gap:8px;justify-items:end}

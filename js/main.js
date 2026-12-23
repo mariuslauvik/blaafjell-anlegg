@@ -8,12 +8,12 @@ import { Landscape, makeSky } from './landscape.js';
 import { Nature } from './nature.js';
 import { Excavator, Truck, Dozer, Roller, Loader, useSoilMap, GEARS } from './machines.js';
 import { buildSite, SHED } from './site.js';
-import { Progress, UPGRADES, MISSIONS, RANKS, FUEL, PLOT_PAY, plotShare, saleValue, jobText, jobUnit, jobDone } from './progress.js';
+import { Progress, UPGRADES, MISSIONS, CHAPTERS, GOALS, TIERS, REROLL, RANKS, PRICE, PLOT_PAY, plotShare, saleValue, jobText, jobUnit, jobDone } from './progress.js';
 import { Sound } from './sound.js';
 import { saveGame, loadGame, clearGame } from './storage.js';
 import { makePost, loadSkyLight, loadGround } from './looks.js';
 import { Marks } from './marks.js';
-import { Fx, CHARGE_PRICE } from './fx.js';
+import { Fx } from './fx.js';
 
 const $ = s => document.querySelector(s);
 const kr = n => Math.round(n).toLocaleString('nb-NO') + ' kr';
@@ -52,7 +52,7 @@ const lamp = new THREE.SpotLight(0xfff0d0, 0, 70, .7, .55, 1.2); scene.add(lamp,
 let clockT = .22, dayF = 1;   // 0 er soloppgang, 0,7 solnedgang
 const ramp = (a, b, x) => clamp((x - a) / (b - a), 0, 1);
 function daylight(dt) {
-  clockT = (clockT + dt / DAY) % 1;
+  clockT += dt / DAY; if (clockT >= 1) { clockT -= 1; progress.newDay(); }
   const day = clockT < .7, th = Math.PI * (day ? clockT / .7 : (clockT - .7) / .3), el = Math.sin(th);
   sunDir.set(-Math.cos(th) * .78, Math.max(.07, el * .8), .5).normalize();
   dayF = day ? ramp(.02, .3, el) : 0;
@@ -71,7 +71,7 @@ const progress = new Progress();
 const TIMBER = 90, said = { text: '', left: 0 };
 let sale = 0, saleIdle = 0, active, dirtySave = false;
 const world = {
-  t: terrain, scene, nature, machines: [], stats: { dug: 0, ore: 0, earned: 0, sold: 0 },
+  t: terrain, scene, nature, machines: [], stats: { dug: 0, ore: 0, earned: 0, sold: 0, blasts: 0 }, progress,
   obstacles: [{ x: SHED.x, z: SHED.z, r: SHED.r }, { x: GRAVEL.x, z: GRAVEL.z + 5, r: 5 }],
   say(text) { if (said.text === text && said.left > 0) return; said.text = text; said.left = 3.2; $('#msg').textContent = text; $('#msg').classList.add('on'); },
   pour: (mix, vol, pos, vel, spread, pv) => debris.emit(mix, vol, pos, vel, spread, pv),
@@ -79,7 +79,7 @@ const world = {
   // En klump har truffet bakken: mottaket kjøper den, ellers blir den en del av terrenget.
   land(x, z, v, ore, gravel) {
     if (Math.hypot(x - DEPOT.x, z - DEPOT.z) < DEPOT.r) {
-      const pay = saleValue({ v, ore, gravel }); progress.earn(pay); world.stats.earned += pay; world.stats.ore += ore; world.stats.sold += v; sale += pay; saleIdle = 0;
+      const pay = saleValue({ v, ore, gravel }, progress.market); progress.earn(pay); world.stats.earned += pay; world.stats.ore += ore; world.stats.sold += v; sale += pay; saleIdle = 0;
     } else { const i = terrain.index(x, z); if (!terrain.locked(i)) terrain.add(i, v / (CELL * CELL), ore / v, gravel / v); }
   },
 };
@@ -197,6 +197,7 @@ function readInput() {
 }
 // Dynamitt legges der gravearmen peker, eller rett foran maskinen.
 function placeCharge() {
+  const CHARGE_PRICE = progress.value('blast');
   if (progress.money < CHARGE_PRICE) return world.say(`Dynamitt koster ${kr(CHARGE_PRICE)}.`);
   const e = world.excavator, [x, z] = active === e && e.tip ? [e.tip.x, e.tip.z] : active.at(0, 5.5);
   if (terrain.locked(terrain.index(x, z))) return world.say('Her kan du ikke sprenge.');
@@ -204,7 +205,7 @@ function placeCharge() {
 }
 // Diesel: halv pris ved mottaket, ellers kommer tankbilen dit maskinen står.
 function refuel() {
-  const m = active, need = m.tank - m.fuel, near = Math.hypot(m.x - SHED.x, m.z - SHED.z) < SHED.r + 14, price = near ? FUEL.depot : FUEL.tanker;
+  const m = active, need = m.tank - m.fuel, near = Math.hypot(m.x - SHED.x, m.z - SHED.z) < SHED.r + 14, price = progress.value('fuel') * (near ? 1 : 2);
   if (need < 1) return world.say('Tanken er full.');
   const l = Math.min(need, Math.floor(progress.money / price));
   if (l < 1) return world.say('Du har ikke råd til diesel.');
@@ -287,12 +288,13 @@ const HELP = {
   roller: [['W A S D', 'kjør og pakk veien']],
   loader: [['W A S D', 'kjør inn i massen'], ['Q E', 'senk og løft skuffa'], ['Mellomrom', 'tøm']],
 };
-const COMMON = [['H', 'skjul hjelp'], ['X', 'førerhus'], ['K', 'dynamitt'], ['T', 'fyll diesel'], ['O', 'kontrakter'], ['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd'], ['Esc', 'pause']];
+const COMMON = [['H', 'skjul hjelp'], ['X', 'førerhus'], ['K', 'dynamitt'], ['T', 'fyll diesel'], ['O', 'kontor'], ['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd'], ['Esc', 'pause']];
 function drawKeys() { $('#keys').innerHTML = [...HELP[active.key], ['V', `fart: ${GEARS[active.gear][0].toLowerCase()}`], ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; '); }
 const text = (s, v) => { const e = $(s); if (e.textContent !== v) e.textContent = v; };
 function drawHud() {
   text('#money', kr(progress.money));
-  text('#clock', clockText()); text('#rank b', RANKS[progress.rank].name); $('#rank i').style.width = progress.toNext * 100 + '%';
+  const orePrice = PRICE.ore * progress.market; text('#oreTxt', `Malm ${kr(orePrice)} per m³ ${progress.rising ? '▲' : '▼'}`); $('#oreTxt').className = progress.rising ? 'up' : 'down';
+  text('#clock', `Dag ${progress.day} · ${clockText()}`); text('#rank b', RANKS[progress.rank].name); $('#rank i').style.width = progress.toNext * 100 + '%';
   const j = progress.job; $('#job').hidden = !j;
   if (j) {
     const v = Math.min(j.n, jobDone(j, world));
@@ -315,9 +317,9 @@ function drawHud() {
   const m = progress.mission(), bar = $('#mission .bar i');
   if (m) {
     const v = Math.min(m.goal, m.get(world));
-    text('#mission h2', m.title); text('#mission p', m.text); bar.style.width = v / m.goal * 100 + '%';
-    text('#mission small', (m.unit ? `${m.unit === 'trær' ? v : m3(v)} av ${m.goal.toLocaleString('nb-NO')} ${m.unit}. ` : '') + `Betaler ${kr(m.pay)}`);
-  } else { text('#mission h2', 'Blåfjell er i drift'); text('#mission p', 'Alle oppdrag er løst. Bygg videre så lenge du vil.'); bar.style.width = '100%'; text('#mission small', `Levert ${m3(world.stats.ore)} m³ malm`); }
+    text('#chapter', `Kapittel ${m.ch + 1} av ${CHAPTERS.length} · ${CHAPTERS[m.ch]}`); text('#mission h2', m.title); text('#mission p', m.text); bar.style.width = v / m.goal * 100 + '%';
+    text('#mission small', (m.unit ? `${m.unit.startsWith('m³') ? m3(v) : Math.round(v).toLocaleString('nb-NO')} av ${m.goal.toLocaleString('nb-NO')} ${m.unit}. ` : '') + `Betaler ${kr(m.pay)}`);
+  } else { text('#chapter', 'Historien er fullført'); text('#mission h2', 'Blåfjell er i drift'); text('#mission p', 'Alle oppdrag er løst. Bygg videre så lenge du vil.'); bar.style.width = '100%'; text('#mission small', `Levert ${m3(world.stats.ore)} m³ malm`); }
   const bed = world.truck.bed, d = world.dozer, has = active.key === 'excavator' || active.key === 'truck' || active.key === 'loader';
   const v = active === world.truck ? bed.volume : active.load.v, ore = active === world.truck ? bed.oreVolume : active.load.ore;
   $('#load .bar').hidden = !has;
@@ -334,19 +336,43 @@ function drawShop() {
 }
 function toggleShop(on = $('#shop').hidden) { $('#shop').hidden = !on; if (on) drawShop(); else canvas.focus(); }
 $('#shopBtn').onclick = () => toggleShop(); $('#shopClose').onclick = () => toggleShop(false);
-/* Kontrakter */
+/* Kontoret: kontrakter, historien og milepæler */
+let tab = 'jobs';
+const num = n => Math.round(n).toLocaleString('nb-NO');
 function drawJobs() {
-  const j = progress.job, s = progress.streak;
-  text('#streak', s ? `${s} på rad gir ${s * 10} % ekstra på neste. En tapt frist nullstiller rekka.` : 'Hver kontrakt du rekker på rad gir 10 % ekstra, opptil 50 %. Rask levering gir også bonus.');
-  const html = j ? `<li><div><b>${jobText(j)}</b><small>Pågår. Du kan ta en ny når denne er ferdig.</small></div></li>`
-    : progress.offers.map((o, i) => `<li><div><b>${jobText(o)}</b><small>Frist ${clock(o.sec)}. Betaler ${kr(o.pay)}</small></div><button data-i="${i}">Ta jobben</button></li>`).join('');
+  const j = progress.job, s = progress.streak; let html = '', foot = '';
+  if (tab === 'jobs') {
+    text('#streak', s ? `${s} på rad gir ${s * 10} % ekstra på neste. En tapt frist nullstiller rekka.` : 'Hver kontrakt du rekker på rad gir 10 % ekstra, opptil 50 %. Rask levering gir opptil 30 % til. Store jobber krever depositum.');
+    if (j) {
+      html = `<li class="now"><div><span class="tier t${j.tier}">${TIERS[j.tier].name}</span><b>${jobText(j)}</b><small>Pågår. ${clock(j.left)} igjen. Betaler ${kr(j.pay)}${j.deposit ? `, depositum ${kr(j.deposit)}` : ''}</small></div></li>`;
+      foot = '<button data-do="abandon">Gi opp kontrakten</button>';
+    } else {
+      html = progress.offers.map((o, i) => `<li><div><span class="tier t${o.tier}">${TIERS[o.tier].name}</span><b>${jobText(o)}</b><small>Frist ${clock(o.sec)}. Betaler ${kr(o.pay)}${o.deposit ? `. Depositum ${kr(o.deposit)}` : ''}</small></div><button data-i="${i}" ${o.deposit > progress.money ? 'disabled' : ''}>Ta jobben</button></li>`).join('');
+      foot = `<button data-do="reroll" ${progress.money < REROLL ? 'disabled' : ''}>Nye tilbud for ${kr(REROLL)}</button>`;
+    }
+  } else if (tab === 'story') {
+    text('#streak', `Dag ${progress.day}. ${Math.min(progress.step, MISSIONS.length)} av ${MISSIONS.length} oppdrag løst.`);
+    html = CHAPTERS.map((c, ch) => `<li class="head">Kapittel ${ch + 1} · ${c}</li>` + MISSIONS.map((m, i) => m.ch !== ch ? '' :
+      `<li class="${i < progress.step ? 'done' : i === progress.step ? 'now' : ''}"><div><b>${i < progress.step ? '✓ ' : ''}${m.title}</b><small>${i <= progress.step ? m.text : 'Låses opp senere.'}</small></div><small>${kr(m.pay)}</small></li>`).join('')).join('');
+  } else {
+    text('#streak', 'Milepæler har ingen frist. Hvert trinn betaler ut en premie med en gang.');
+    html = GOALS.map(g => {
+      const k = progress.goals[g.id] ?? 0, v = g.get(world), goal = g.tiers[k];
+      return goal === undefined ? `<li class="done"><div><b>✓ ${g.name}</b><small>Alle trinn nådd.</small></div></li>`
+        : `<li><div><b>${g.name}</b><small>${num(v)} av ${num(goal)}${g.unit ? ' ' + g.unit : ''}. Trinn ${k + 1} av ${g.tiers.length}</small><div class="bar"><i style="width:${Math.min(100, v / goal * 100)}%"></i></div></div><small>${kr(g.pay[k])}</small></li>`;
+    }).join('');
+  }
   if ($('#jobs ul').innerHTML !== html) $('#jobs ul').innerHTML = html;
+  if ($('#jobsFoot').innerHTML !== foot) $('#jobsFoot').innerHTML = foot;
 }
 function toggleJobs(on = $('#jobs').hidden) { $('#jobs').hidden = !on; if (on) drawJobs(); else canvas.focus(); }
 $('#jobsBtn').onclick = () => toggleJobs(); $('#jobsClose').onclick = () => toggleJobs(false);
-$('#jobs ul').addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b || !progress.accept(+b.dataset.i, world)) return;
-  toggleJobs(false); dirtySave = true; world.say('Kontrakten er din. Klokka går!');
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.tab; for (const x of $('#tabs').children) x.setAttribute('aria-pressed', x === b); drawJobs(); });
+$('#jobs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.i && progress.accept(+b.dataset.i, world)) { toggleJobs(false); dirtySave = true; world.say('Kontrakten er din. Klokka går!'); }
+  if (b.dataset.do === 'reroll' && progress.reroll()) drawJobs();
+  if (b.dataset.do === 'abandon') { if (b.dataset.sure) { const dep = progress.job?.deposit; progress.abandon(); drawJobs(); world.say(dep ? `Kontrakten er oppgitt. Depositumet på ${kr(dep)} er tapt.` : 'Kontrakten er oppgitt.'); } else { b.dataset.sure = 1; b.textContent = 'Sikker? Depositumet går tapt'; } }
 });
 /* Pause og innstillinger */
 const settings = { vol: .5, gfx: 'high', shake: true };
@@ -414,11 +440,13 @@ function drawMap() {
 /* ---------- Lagring ---------- */
 function snapshot() {
   return { version: 2, terrain: terrain.save(), nature: nature.save(), stats: { ...world.stats }, machines: world.machines.map(m => m.save()),
-    progress: { money: progress.money, step: progress.step, plotDone: progress.plotDone, level: { ...progress.level }, xp: progress.xp, clock: clockT, rank: progress.rank, streak: progress.streak, job: progress.job && { ...progress.job }, offers: progress.offers.map(o => ({ ...o })) } };
+    progress: { money: progress.money, step: progress.step, plotDone: progress.plotDone, level: { ...progress.level }, xp: progress.xp, clock: clockT, v2: true, done: progress.done, day: progress.day, t: progress.t, goals: { ...progress.goals }, rank: progress.rank, streak: progress.streak, job: progress.job && { ...progress.job }, offers: progress.offers.map(o => ({ ...o })) } };
 }
 const store = () => { if (dirtySave) { dirtySave = false; return saveGame(snapshot()); } };
 function restore(o) {
-  const levels = progress.level; Object.assign(progress, o.progress); progress.level = { ...levels, ...o.progress.level }; Object.assign(world.stats, o.stats);
+  const levels = progress.level, goals = progress.goals; Object.assign(progress, o.progress); progress.level = { ...levels, ...o.progress.level }; progress.goals = { ...goals, ...o.progress.goals }; Object.assign(world.stats, o.stats);
+  // Eldre lagringer: historien har fått et nytt oppdrag på plass fire, og gamle kontrakter mangler størrelse og kunde.
+  if (!o.progress.v2) { if (progress.step >= 3) progress.step++; progress.job = null; progress.offers = []; }
   if (o.progress.clock != null) clockT = o.progress.clock;
   if (o.progress.xp == null) progress.earn(0, (o.stats.earned || 0) / 100);   // eldre lagring: firmanivået regnes ut fra det som er tjent
   applyUpgrades();
@@ -435,7 +463,7 @@ function step(dt) {
   for (const m of world.machines) m.step(dt, m === active ? inp : IDLE);
   fx.update(dt, () => sound.tick(), (c, vol) => {
     const d = Math.hypot(c.x - active.x, c.z - active.z);
-    sound.boom(clamp(1.25 - d / 70, .25, 1)); feel.trauma = Math.max(feel.trauma, clamp(1.5 - d / 22, 0, 1)); world.stats.dug += vol; dirtySave = true;
+    sound.boom(clamp(1.25 - d / 70, .25, 1)); feel.trauma = Math.max(feel.trauma, clamp(1.5 - d / 22, 0, 1)); world.stats.dug += vol; world.stats.blasts++; dirtySave = true;
   });
   debris.update(dt); dust.update(dt);
   terrain.relax(); nature.update(dt); land.update((i, h) => nature.cellChanged(i, h));
