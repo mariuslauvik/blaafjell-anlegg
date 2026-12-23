@@ -8,6 +8,7 @@ import { pour } from './terrain.js';
 
 await RAPIER.init();
 const MAX = 3200, K = 6, M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), V = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), L = new THREE.Vector3(), MOVE = new THREE.Matrix4();
+const E = new THREE.Euler();
 const JOLT = 1.5;   // fartsendring i m/s på ett bilde som river lasten løs
 const HIDE = new THREE.Matrix4().makeScale(0, 0, 0), COL = new THREE.Color(), rnd = () => Math.random() - .5;
 // En liten, kantete stein. Den samme formen brukes for alle korn, med ulik størrelse, vridning og farge.
@@ -148,6 +149,25 @@ export class Grains {
   }
   // Slipper klumpen løs igjen med farten kassa hadde, så den fortsetter framover hvis dumperen bråstopper.
   thaw(it, vel) { it.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true); it.body.setLinvel(vel, true); it.frozen = null; it.calm = 0; }
+  /* Flerspiller: verten pakker klumpene som hele tall (centimeter, og radien i millimeter med slaget i de to øverste bitene).
+     Gjesten tegner dem der de er, uten å regne fysikk på dem. */
+  netPack() {
+    const n = this.items.length, a = new Int16Array(n * 4);
+    for (let i = 0; i < n; i++) { const it = this.items[i], p = it.body.translation(), kind = it.ore > it.v * .5 ? 1 : it.gravel > it.v * .5 ? 2 : 0;
+      a[i * 4] = Math.round(p.x * 100); a[i * 4 + 1] = Math.round(p.y * 100); a[i * 4 + 2] = Math.round(p.z * 100); a[i * 4 + 3] = Math.min(8191, Math.round(it.r * 1000)) | kind << 13; }
+    return a;
+  }
+  netShow(a) {
+    const n = Math.min(MAX, a.length / 4), kinds = this.kinds ??= new Int8Array(MAX).fill(-1);
+    for (let i = 0; i < n; i++) {
+      const w = a[i * 4 + 3] & 0xffff, r = (w & 8191) / 1000, kind = w >> 13;
+      M.compose(V.set(a[i * 4] / 100, a[i * 4 + 1] / 100, a[i * 4 + 2] / 100), Q.setFromEuler(E.set(i * 1.3, i * 2.1, i * .7)), S.setScalar(r * 1.05));
+      for (let j = 0; j < K; j++) this.mesh.setMatrixAt(i * K + j, M2.multiplyMatrices(M, this.local[j]));
+      if (kinds[i] !== kind) { kinds[i] = kind; for (let j = 0; j < K; j++) this.mesh.setColorAt(i * K + j, grainColor(COL, kind === 1 ? 1 : 0, kind === 2 ? 1 : 0)); this.mesh.instanceColor.needsUpdate = true; }
+    }
+    for (let i = n; i < (this.shown ?? 0); i++) for (let j = 0; j < K; j++) this.mesh.setMatrixAt(i * K + j, HIDE);
+    this.mesh.count = Math.max(n, this.shown ?? 0) * K; this.shown = n; this.mesh.instanceMatrix.needsUpdate = true;
+  }
   update(dt) {
     const t = this.w.t, lim = HALF - 1, t0 = performance.now(), h = Math.max(dt, 1e-3);
     for (const b of this.beds) {

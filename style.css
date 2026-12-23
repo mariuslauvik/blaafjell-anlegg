@@ -64,6 +64,8 @@ kbd{font:600 14px/1 Barlow,sans-serif;padding:3px 6px;border-radius:4px;backgrou
 #dealer ul{list-style:none;margin:0;padding:0}#dealer li{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 0;border-top:1px solid rgba(255,246,234,.16)}
 #dealer li b{display:block}#dealer li>div:first-child{flex:1}#dealer .acts{display:grid;gap:4px;flex:none}#dealer li button{min-height:32px;font-size:14px;padding:0 12px}
 #dealer .acts button+button{background:rgba(255,246,234,.16);color:var(--ink)}
+#mp{display:grid;gap:8px;margin:12px 0;padding:12px;border:1px solid rgba(255,246,234,.18);border-radius:8px}#mp h3{margin:0;font:700 14px/1 var(--head);letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+#mp .row{display:flex;gap:6px}#mp input{flex:1;min-width:0;min-height:40px;padding:0 10px;border-radius:6px;border:1px solid rgba(255,246,234,.3);background:rgba(0,0,0,.3);color:var(--ink);font:inherit}#mp small{color:var(--dim);font-size:13px;overflow-wrap:anywhere}
 #chapter{font:700 13px/1 var(--head);letter-spacing:.12em;text-transform:uppercase;color:var(--yellow)}
 #jobs{width:min(560px,calc(100vw - 32px))}
 #tabs{display:flex;gap:6px;margin:8px 0}#tabs button{min-height:36px;background:rgba(255,246,234,.12);color:var(--ink)}#tabs button[aria-pressed=true]{background:var(--yellow);color:#2a1408}

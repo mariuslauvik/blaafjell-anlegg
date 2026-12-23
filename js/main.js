@@ -16,6 +16,7 @@ import { Marks } from './marks.js';
 import { Fx } from './fx.js';
 import { Builds } from './builds.js';
 import { Person } from './person.js';
+import { Net } from './net.js';
 
 const $ = s => document.querySelector(s);
 const kr = n => Math.round(n).toLocaleString('nb-NO') + ' kr';
@@ -179,6 +180,10 @@ addEventListener('keydown', e => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
+  if (net.guest) {   // hos en gjest går handlingene til verten, og kontor, verksted og forhandler er vertens
+    if (['KeyT', 'KeyG', 'KeyL', 'KeyF', 'KeyV', 'KeyR', 'KeyK'].includes(e.code)) { const at = active.at ? active.at(0, active === person ? 1.3 : 5.5) : null; net.act(e.code, active.uid, at && { x: at[0], z: at[1] }); return; }
+    if (['KeyP', 'KeyB', 'KeyO'].includes(e.code)) { world.say('Det er bare verten som kan handle og ta kontrakter.'); return; }
+  }
   if (/^Digit[1-9]$/.test(e.code)) select(+e.code[5] - 1);
   if (e.code === 'KeyP') toggleDealer();
   if (e.code === 'Tab') select((world.machines.indexOf(active) + 1) % world.machines.length);
@@ -575,7 +580,8 @@ function snapshot() {
   return { version: 2, terrain: terrain.save(), nature: nature.save(), stats: { ...world.stats }, machines: world.machines.map(m => m.save()),
     progress: { money: progress.money, step: progress.step, plotDone: progress.plotDone, level: { ...progress.level }, xp: progress.xp, clock: clockT, v2: true, v3: true, v4: true, v5: true, v6: true, fleet: progress.fleet.map(u => ({ ...u })), nextUid: progress.nextUid, loan: progress.loan, project: progress.project, sites: progress.sites.map(s => ({ ...s })), done: progress.done, day: progress.day, t: progress.t, goals: { ...progress.goals }, rank: progress.rank, streak: progress.streak, job: progress.job && { ...progress.job }, offers: progress.offers.map(o => ({ ...o })) } };
 }
-const store = () => { if (dirtySave) { dirtySave = false; return saveGame(snapshot()); } };
+// En gjest lagrer aldri: verdenen er vertens.
+const store = () => { if (dirtySave && !net.guest) { dirtySave = false; return saveGame(snapshot()); } };
 function restore(o) {
   const levels = progress.level, goals = progress.goals, fresh = progress.sites; Object.assign(progress, o.progress);
   // Lagringer fra før den nye økonomien hadde fem bygg i en annen rekkefølge.
@@ -618,9 +624,66 @@ window.claude?.hot?.snapshot?.(() => { store(); return {}; });
 
 /* ---------- Spill-løkka ---------- */
 let siteNow = 0, slow = 0, saveIn = 15, time = 0;
+/* ---------- Flerspiller ---------- */
+let fleetSig = '';
+const net = new Net({
+  terrain, nature, grains: debris, machines: () => world.machines, say: t => world.say(t),
+  // Det gjesten trenger av firmaet: konto, nivå, oppgraderinger og maskinpark.
+  meta: () => ({ money: Math.round(progress.money), rank: progress.rank, xp: Math.round(progress.xp), level: { ...progress.level }, fleet: progress.fleet.map(u => ({ ...u })), built: progress.sites.map(s => s.stage) }),
+  applyInit(m) {
+    terrain.load(m.terrain); nature.load(m.nature); this.applyState(m); land.update((i, h) => nature.cellChanged(i, h)); nature.drawCrystals();
+    document.body.classList.remove('intro'); playing = true; sound.start(); moveCamera(0, true); drawMap(); drawKeys(); canvas.focus();
+    world.say('Du er med. Velg en ledig maskin med talltastene.');
+  },
+  applyState(m) {
+    progress.money = m.money; progress.rank = m.rank; progress.xp = m.xp; Object.assign(progress.level, m.level); m.built.forEach((st, i) => { progress.sites[i].stage = st; });
+    const sig = m.fleet.map(u => u.uid + u.model).join();
+    if (sig !== fleetSig) {   // verten har kjøpt eller solgt: gjør maskinene like
+      fleetSig = sig; progress.fleet = m.fleet; const seated = active !== person; syncFleet(); applyUpgrades();
+      if (seated && active === person) { person.root.visible = false; active = world.machines[0]; cam.dist = 19; }
+      drawFleet(); drawKeys();
+    }
+    for (const q of m.m ?? []) world.machines.find(x => x.uid === q.u)?.netApply(q);
+  },
+  // Taster gjesten trykker, som verten utfører på gjestens maskin.
+  guestAct(code, uid, at) {
+    const m = world.machines.find(x => x.uid === uid);
+    if (code === 'KeyL') return fx.detonate();
+    if (code === 'KeyK' && at) return world.charge(at.x, at.z, false);
+    if (!m) return;
+    if (code === 'KeyG') m.toggleGrade?.();
+    if (code === 'KeyV') m.gear = (m.gear + 1) % GEARS.length;
+    if (code === 'KeyR') m.place(m.x, m.z, m.yaw);
+    if (code === 'KeyT' || code === 'KeyF') { const me = active; active = m; try { code === 'KeyT' ? refuel() : fillGravel(); } finally { active = me; } }
+  },
+});
+// Gjesten regner ikke fysikk. Den sender tastene sine, flytter maskinene dit verten sier, og tegner.
+function guestStep(dt) {
+  const inp = readInput(); net.sendInput(dt, active === person ? null : active.uid, inp);
+  for (const m of world.machines) m.netStep(dt);
+  if (active === person) person.step(dt, inp, cam.yaw, down('ShiftLeft', 'ShiftRight'));
+  dust.update(dt); land.update((i, h) => nature.cellChanged(i, h));
+  if (said.left > 0 && (said.left -= dt) <= 0) $('#msg').classList.remove('on');
+  feel.update(dt);
+  if ((slow += dt) > .7) { slow = 0; drawMap(); nature.drawCrystals(); }
+}
+function mpInfo(t) { $('#mpInfo').textContent = t; }
+async function mpHost(code = Array.from({ length: 5 }, () => 'abcdefghjkmnpqrstuvwxyz23456789'[Math.random() * 31 | 0]).join('')) {
+  if (net.mode) return; mpInfo('Kobler til …');
+  try { await net.hostGame(code); mpInfo(`Du er vert. Koden er ${code.toUpperCase()}. Lenke til den som skal bli med: ${location.origin}${location.pathname}?bli=${code}`); $('#mpHost').disabled = $('#mpJoin').disabled = true; }
+  catch (e) { mpInfo('Fikk ikke startet: ' + (e.message ?? e.type ?? e)); }
+}
+async function mpJoin(code) {
+  code = (code ?? '').trim().toLowerCase(); if (net.mode || !code) return; mpInfo('Kobler til …');
+  try { await net.join(code); mpInfo('Du er med i spillet til verten. Ingenting lagres hos deg.'); $('#mpHost').disabled = $('#mpJoin').disabled = true; if (paused) togglePause(false); }
+  catch (e) { mpInfo('Fikk ikke koblet til: ' + (e.message ?? e.type ?? e)); }
+}
+$('#mpHost').onclick = () => mpHost(); $('#mpJoin').onclick = () => mpJoin($('#mpCode').value);
+
 function step(dt) {
+  if (net.guest) return guestStep(dt);
   const inp = readInput();
-  for (const m of world.machines) m.step(dt, m === active ? inp : IDLE);
+  for (const m of world.machines) m.step(dt, m === active ? inp : net.inputFor(m) ?? IDLE);
   if (active === person) person.step(dt, inp, cam.yaw, down('ShiftLeft', 'ShiftRight'));
   builds.update(progress);
   fx.update(dt, () => sound.tick(), (c, vol) => {
@@ -655,6 +718,7 @@ function step(dt) {
     slow = 0; drawMap(); nature.drawCrystals(); if (!$('#shop').hidden) drawShop(); if (!$('#jobs').hidden) drawJobs(); if (!$('#dealer').hidden) drawDealer();
     { const c = curSite(); if (c && c.st.stage === 0) { siteNow = siteShare(terrain, c, c.level); if (progress.siteFlat(c.i, siteNow)) sound.chime(); } }
   }
+  net.tick(dt);
   dirtySave = true;
   if ((saveIn -= dt) < 0) { saveIn = 15; store(); }
 }
@@ -714,5 +778,7 @@ fresh.onclick = async () => {
   if (fresh.dataset.sure) { await clearGame(); location.reload(); } else { fresh.dataset.sure = 1; fresh.textContent = 'Slett alt og begynn på nytt?'; }
 };
 $('#touch').hidden = matchMedia('(any-pointer: fine)').matches;
-window.blaafjell = { world, progress, terrain, cam, camera, step, render, keys, mouse, select, moveCamera, scene, debris, nature, detail: () => detail, drawHud, drawMarks, renderer, post, sound, feel, setClock: v => { clockT = v; } };   // for feilsøking i konsollen
+window.blaafjell = { net, world, progress, terrain, cam, camera, step, render, keys, mouse, select, moveCamera, scene, debris, nature, detail: () => detail, drawHud, drawMarks, renderer, post, sound, feel, setClock: v => { clockT = v; } };   // for feilsøking i konsollen
+// ?bli=kode i adressen kobler rett til en vert, og ?vert=kode starter som vert med den koden.
+{ const q = new URLSearchParams(location.search); if (q.get('bli')) mpJoin(q.get('bli')); else if (q.get('vert')) mpHost(q.get('vert')); }
 requestAnimationFrame(frame);

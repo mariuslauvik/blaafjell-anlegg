@@ -201,6 +201,8 @@ const DUMPER_BED = vProfile({ fh: .256, rh: 1.096, fy: .192, ky: 1.06, ry: 1.28,
 const DOZER_FIT = { scale: 1.32, y: .12, z: .652, bz: 3.7, pivot: [.116, .503], edge: [2.306, .145], blade: 2.89, cab: [0, 3.05, -.6], rear: -2.28 };   // y løfter modellen så beltekammene står på bakken
 DOZER_FIT.R = Math.hypot(DOZER_FIT.edge[0] - DOZER_FIT.pivot[0], DOZER_FIT.edge[1] - DOZER_FIT.pivot[1]); DOZER_FIT.a0 = Math.atan2(DOZER_FIT.edge[1] - DOZER_FIT.pivot[1], DOZER_FIT.edge[0] - DOZER_FIT.pivot[0]);
 const PAINT = mat(new THREE.Color().setRGB(.8, .33, .02), .55, .25);   // samme gule som modellene har i punktene
+// Tallene på en maskin som gjesten trenger for å tegne den og vise den i instrumentene.
+const NET = ['steer', 'tilt', 'blade', 'bladeA', 'rip', 'lift', 'open', 'phase', 'bore', 'cap', 'bladeW', 'fuel', 'tank', 'gear', 'cond', 'effort', 'slip', 'work', 'pushed'];
 export const GEARS = [['Treg', .35], ['Middels', .65], ['Rask', 1]];
 
 class Machine {
@@ -339,6 +341,36 @@ class Machine {
     return f > strength;
   }
   after() {}
+  /* Flerspiller. Verten sender tilstanden til hver maskin, og gjesten stiller sin kopi etter den uten å regne fysikk selv. */
+  netState() {
+    const b = this.body, r = v => Math.round(v * 1000) / 1000, s = { u: this.uid, p: b.pos.toArray().map(r), q: b.quat.toArray().map(r), v: b.vel.toArray().map(r), n: {}, d: this.digging ? 1 : 0, g: this.grade ? 1 : 0,
+      l: [r(this.load.v), r(this.load.ore), r(this.load.gravel)], w: this.wheels.map(w => r(w.len ?? w.rest)) };
+    for (const k of NET) if (typeof this[k] === 'number') s.n[k] = r(this[k]);
+    if (this.tip) s.t = this.tip.toArray().map(r);
+    if (this.side) s.s = this.side.map(r);
+    if (this.bed) s.b = [r(this.bed.volume), r(this.bed.oreVolume), r(this.bed.gravelVolume)];
+    return s;
+  }
+  netApply(s) {
+    const first = !this.net; this.net = s; this.netAge = 0; Object.assign(this, s.n); this.digging = !!s.d;
+    if (s.t) { (this.tipTo ??= new THREE.Vector3()).fromArray(s.t); this.tip ??= this.tipTo.clone(); }
+    if (s.s) this.side = s.s;
+    this.load.v = s.l[0]; this.load.ore = s.l[1]; this.load.gravel = s.l[2];
+    if (this.bed && s.b) { this.bed.volume = s.b[0]; this.bed.oreVolume = s.b[1]; this.bed.gravelVolume = s.b[2]; }
+    if (this.toggleGrade) this.grade = s.g ? this.grade ?? { x: s.p[0], z: s.p[2], y: s.p[1], yaw: 0, s: 0 } : null;
+    (this.netP ??= new THREE.Vector3()).fromArray(s.p); (this.netQ ??= new THREE.Quaternion()).fromArray(s.q);
+    if (first || this.body.pos.distanceToSquared(this.netP) > 25) { this.body.pos.copy(this.netP); this.body.quat.copy(this.netQ); }   // første gang, eller et hopp: flytt rett dit
+  }
+  // Mellom meldingene fra verten glir maskinen videre med farten den hadde, så bevegelsen blir jevn.
+  netStep(dt) {
+    const s = this.net; if (!s) return;
+    const b = this.body, k = 1 - Math.exp(-dt * 12);
+    if ((this.netAge += dt) < .25) { this.netP.x += s.v[0] * dt; this.netP.y += s.v[1] * dt; this.netP.z += s.v[2] * dt; }   // uten nye meldinger står maskinen stille
+    b.pos.lerp(this.netP, k); b.quat.slerp(this.netQ, k).normalize(); b.inv.copy(b.quat).invert(); b.vel.fromArray(s.v);
+    if (this.tipTo) this.tip.lerp(this.tipTo, k);
+    const sp = this.speed; this.wheels.forEach((w, i) => { w.vf = sp; w.len = s.w[i] ?? w.len; });
+    this.pose(); this.after(dt);
+  }
   save() { return { p: this.body.pos.toArray(), q: this.body.quat.toArray(), key: this.key, uid: this.uid, load: { ...this.load }, gear: this.gear, fuel: this.fuel, cond: this.cond }; }
   restore(o) {
     const b = this.body; b.pos.fromArray(o.p); b.quat.fromArray(o.q).normalize(); b.inv.copy(b.quat).invert(); b.vel.set(0, 0, 0); b.ang.set(0, 0, 0);

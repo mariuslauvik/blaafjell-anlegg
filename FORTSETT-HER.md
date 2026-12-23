@@ -162,3 +162,10 @@ Fase 2 er ferdig. Neste er fase 3: tomter og bygg som kan plasseres.
 ## Avtalt videre
 
 Brukeren ville først ha fysikk og helhet på plass. Nye ting (flere maskiner, innhold osv.) legges til etterpå.
+
+### Flerspiller, første del
+
+- `js/net.js`: én spiller er vert og regner ut alt. Gjester sender tastene sine og får tilbake maskiner (20 ganger i sekundet), endrede terrengruter og klumper (10 ganger i sekundet).
+- Oppkobling med PeerJS (WebRTC). Verten starter fra pausemenyen og får en kode og en lenke med `?bli=kode`. En kode som begynner med `lokal` kobler to faner uten nett, til testing.
+- Gjesten regner ikke fysikk: `netState`, `netApply` og `netStep` på maskinene, `netPack` og `netShow` på klumpene. Gjesten lagrer aldri.
+- Ikke med ennå: trær og steiner, støv og eksplosjoner hos gjesten, belte- og hjulspor, at spillerne ser hverandre til fots, og kontor, verksted og forhandler for gjesten. Felles firma.
