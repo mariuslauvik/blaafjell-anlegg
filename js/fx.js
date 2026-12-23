@@ -17,10 +17,11 @@ export class Fx {
     for (let k = 0; k < 2; k++) d.emit({ x: p.x + rnd(), y: p.y + .3, z: p.z + rnd(), vx: vel.x * .3 + rnd() * 1.6, vy: .7 + Math.random(), vz: vel.z * .3 + rnd() * 1.6, size: 1 + Math.random(), grow: 2.4, rate: .5, a: .24, ...tint });
     if (rock) for (let k = 0; k < 3; k++) d.emit({ x: p.x + rnd() * .6, y: p.y + .25, z: p.z + rnd() * .6, vx: rnd() * 7, vy: 2 + Math.random() * 4, vz: rnd() * 7, size: .1, grow: 0, rate: 2.2, r: 1, g: .72, b: .28, a: 1, add: 1, grav: 9.8 });
   }
-  place(x, z) {
+  // big er en ladning som er boret ned: større og dypere krater.
+  place(x, z, big = false) {
     const y = this.w.t.sample(x, z), mesh = new THREE.Mesh(this.geo, new THREE.MeshStandardMaterial({ color: 0xb31a12, emissive: 0xff2a10, roughness: .6 }));
     mesh.position.set(x, y + .22, z); mesh.castShadow = true; this.scene.add(mesh);
-    this.charges.push({ x, y, z, left: 0, beep: 0, mesh, go: false });
+    this.charges.push({ x, y, z, left: 0, beep: 0, mesh, go: false, big });
   }
   // Tenner alle ladningene som er lagt ut. De går av etter tur med et lite mellomrom, slik en salve gjør.
   detonate() { let n = 0; for (const c of this.charges) if (!c.go) { c.go = true; c.left = .9 + n++ * .22; } return n;
@@ -38,7 +39,7 @@ export class Fx {
     });
   }
   explode(c) {
-    const w = this.w, t = w.t, mix = newMix(), d = this.dust;
+    const w = this.w, t = w.t, mix = newMix(), d = this.dust, R = c.big ? 6.4 : 4.6, DEPTH = c.big ? 3.1 : 1.9;
     // Krateret: dypest i midten. Fjell knuses like lett som jord, og alt som tas ut, kastes eller legges i en voll rundt.
     t.each(c.x, c.z, R, (i, dist) => {
       const cut = DEPTH * (1 - (dist / R) ** 2); if (cut < .02) return;

@@ -6,7 +6,7 @@ import { Dust } from './debris.js';
 import { Grains } from './grains.js';
 import { Landscape, makeSky } from './landscape.js';
 import { Nature } from './nature.js';
-import { Excavator, Truck, Dozer, Roller, Loader, useSoilMap, GEARS } from './machines.js';
+import { Excavator, Truck, Dozer, Roller, Loader, Grader, Drill, useSoilMap, GEARS } from './machines.js';
 import { buildSite, SHED } from './site.js';
 import { Progress, UPGRADES, MISSIONS, CHAPTERS, GOALS, TIERS, REROLL, RANKS, PRICE, SITES, siteShare, saleValue, jobText, jobUnit, jobDone } from './progress.js';
 import { Sound } from './sound.js';
@@ -107,20 +107,22 @@ world.machines.push(world.excavator, world.truck, world.dozer);
 active = world.excavator;
 
 // Bytter dumperen ut med en annen størrelse. Lasten, dieselen og plassen følger med.
-function swapTruck(k) {
+function swapTruck(size) {
   const old = world.truck, i = world.machines.indexOf(old), load = old.bed.save(); debris.detachBed(old.bed); scene.remove(old.root);
-  const t = world.truck = new Truck(world, old.x, old.z, old.yaw, k); Object.assign(t, { gear: old.gear, fuel: old.fuel }); world.machines[i] = t;
+  const t = world.truck = new Truck(world, old.x, old.z, old.yaw, size); Object.assign(t, { gear: old.gear, fuel: old.fuel }); world.machines[i] = t;
   if (active === old) active = t;
   if (load.v > .05) debris.fillBed(t.bed, load);
 }
 function applyUpgrades() {
   world.excavator.cap = progress.value('bucket'); world.excavator.bucket.scale.setScalar(1 + progress.level.bucket * .16);
-  if (world.truck.k !== progress.value('dumper')) swapTruck(progress.value('dumper'));
-  world.truck.setCap(progress.value('bed') * world.truck.k ** 3);
+  if (world.truck.size !== progress.value('dumper')) swapTruck(progress.value('dumper'));
+  world.truck.setCap(progress.value('bed') * world.truck.capK);
   world.truck.fmaxAll = 105e3 * world.truck.heavy * progress.value('engine') / 100; world.truck.vtop = 9.5 * (1 + progress.level.engine * .12);
   world.dozer.bladeW = progress.value('blade');
   if (progress.level.roller && !world.roller) { world.roller = new Roller(world, -58, 60, 2.4); world.machines.push(world.roller); drawFleet(); }
   if (progress.level.loader && !world.loader) { world.loader = new Loader(world, -64, 55, 2.4); world.machines.push(world.loader); drawFleet(); }
+  if (progress.level.grader && !world.grader) { world.grader = new Grader(world, -66, 50, 2.4); world.machines.push(world.grader); drawFleet(); }
+  if (progress.level.drill && !world.drill) { world.drill = new Drill(world, -72, 56, 2.4); world.machines.push(world.drill); drawFleet(); }
   world.excavator.hyd = progress.value('hydraulics') / 100;
   for (const m of world.machines) { const full = m.fuel >= m.tank - .5; m.tank = progress.value('tank') * (m === world.truck ? 1.4 * m.k ** 2 : 1); if (full) m.fuel = m.tank; }
 }
@@ -151,16 +153,16 @@ addEventListener('keydown', e => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
-  if (/^Digit[1-5]$/.test(e.code)) select(+e.code[5] - 1);
+  if (/^Digit[1-7]$/.test(e.code)) select(+e.code[5] - 1);
   if (e.code === 'Tab') select((world.machines.indexOf(active) + 1) % world.machines.length);
   if (e.code === 'KeyB') toggleShop();
   if (e.code === 'KeyO') toggleJobs();
   if (e.code === 'KeyT') refuel();
   if (e.code === 'KeyH') $('#keys').hidden = !$('#keys').hidden;
-  if (e.code === 'KeyK') placeCharge();
+  if (e.code === 'KeyK') { const ex = world.excavator, [x, z] = active === ex && ex.tip ? [ex.tip.x, ex.tip.z] : active.at(0, active === person ? 1.3 : 5.5); world.charge(x, z, false); }
   if (e.code === 'KeyX') { cam.cab = !cam.cab; cam.cyaw = cam.cpitch = 0; cam.touched = 9; world.say(cam.cab ? 'Førerhus. X bytter tilbake.' : 'Utvendig kamera.'); }
   if (e.code === 'KeyM') world.say(sound.toggle() ? 'Lyden er av.' : 'Lyden er på.');
-  if (e.code === 'KeyG' && active === world.dozer) { world.dozer.toggleGrade(); world.say(world.dozer.grade ? 'Autonivå på. Q og E endrer stigningen.' : 'Autonivå av.'); }
+  if (e.code === 'KeyG' && active.toggleGrade) { active.toggleGrade(); world.say(active.grade ? 'Autonivå på. Q og E endrer stigningen.' : 'Autonivå av.'); }
   if (e.code === 'Enter') onFoot();
   if (e.code === 'KeyL') { const n = fx.detonate(); world.say(n ? `Fyr i hullet! ${n} ${n > 1 ? 'ladninger' : 'ladning'} går.` : 'Ingen ladninger er lagt ut. K legger dynamitt.'); }
   if (e.code === 'KeyF') fillGravel();
@@ -223,13 +225,14 @@ function readInput() {
   return k;
 }
 // Dynamitt legges der gravearmen peker, eller rett foran maskinen.
-function placeCharge() {
-  const CHARGE_PRICE = progress.value('blast');
-  if (progress.money < CHARGE_PRICE) return world.say(`Dynamitt koster ${kr(CHARGE_PRICE)}.`);
-  const e = world.excavator, [x, z] = active === e && e.tip ? [e.tip.x, e.tip.z] : active.at(0, active === person ? 1.3 : 5.5);
-  if (terrain.locked(terrain.index(x, z))) return world.say('Her kan du ikke sprenge.');
-  progress.money -= CHARGE_PRICE; fx.place(x, z); dirtySave = true; world.say(`Dynamitt lagt, ${fx.charges.length} ute. Kom deg unna og trykk L for å sprenge.`);
-}
+// Legger en ladning og trekker prisen. big er en ladning som boreriggen har boret ned.
+world.charge = (x, z, big) => {
+  const price = progress.value('blast');
+  if (progress.money < price) { world.say(`Dynamitt koster ${kr(price)}.`); return false; }
+  if (terrain.locked(terrain.index(x, z))) { world.say('Her kan du ikke sprenge.'); return false; }
+  progress.money -= price; fx.place(x, z, big); dirtySave = true;
+  world.say(big ? `Hullet er boret og ladet, ${fx.charges.length} ute. Trykk L for å sprenge.` : `Dynamitt lagt, ${fx.charges.length} ute. Kom deg unna og trykk L for å sprenge.`); return true;
+};
 // Diesel: halv pris ved mottaket, ellers kommer tankbilen dit maskinen står.
 function refuel() {
   const m = active, need = m.tank - m.fuel, near = Math.hypot(m.x - SHED.x, m.z - SHED.z) < SHED.r + 14, price = progress.value('fuel') * (near ? 1 : 2);
@@ -262,7 +265,7 @@ const feel = {
     const rumble = (m.work > .001 ? .5 : 0) + (m === d && d.pushed > 0 ? .5 : 0) + m.effort * .12;
     this.rumble += (rumble - this.rumble) * (1 - Math.exp(-dt * 6));
     this.trauma = Math.max(0, this.trauma - dt * 1.6);
-    sound.update(dt, { silent: m === person, key: m.key, effort: m.effort, speed: m.speed, top: m.vtop ?? 3.4, tracked: m === e || m === d, hyd: this.hyd, slip: clamp(m.slip, 0, 1),
+    sound.update(dt, { silent: m === person, key: m.key, effort: m.effort, speed: m.speed, top: m.vtop ?? 3.4, tracked: !!m.rollTracks, hyd: this.hyd, slip: clamp(m.slip, 0, 1),
       work: m.work > .001 || (m === d && d.pushed > 0) || (t.tilt > .5 && t.bed.volume > .2), reverse: m.speed < -.25 && m.effort > .2 });
   },
   // Legges på kameraet etter at det har funnet plassen sin, så selve kamerabanen ikke forstyrres.
@@ -314,6 +317,8 @@ const HELP = {
   truck: [['W A S D', 'kjør'], ['Mellomrom', 'tipp'], ['F', 'fyll grus ved lageret']],
   dozer: [['W A S D', 'kjør'], ['Q E', 'skjær ned og opp'], ['Z C', 'vinkle skjæret'], ['G', 'autonivå']],
   roller: [['W A S D', 'kjør og pakk veien']],
+  grader: [['W A S D', 'kjør'], ['Q E', 'skjær ned og opp'], ['Z C', 'vinkle skjæret'], ['G', 'autonivå']],
+  drill: [['W A S D', 'kjør'], ['Mellomrom', 'hold for å bore og lade'], ['L', 'spreng']],
   loader: [['W A S D', 'kjør inn i massen'], ['Q E', 'senk og løft skuffa'], ['Mellomrom', 'tøm']],
 };
 const COMMON = [['H', 'skjul hjelp'], ['Enter', 'gå ut eller inn'], ['X', 'førerhus'], ['K', 'dynamitt'], ['L', 'spreng'], ['T', 'fyll diesel'], ['O', 'kontor'], ['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd'], ['Esc', 'pause']];
@@ -332,16 +337,16 @@ function drawHud() {
   const fuel = active.fuel / active.tank;
   // Speedometer: ytre bue er farten mot maskinens toppfart, indre bue er dieselen som er igjen.
   const kmh = Math.abs(active.speed) * 3.6, top = (active.vtop ?? 3.4) * 3.6 * 1.1;
-  text('#speed', String(Math.round(kmh))); text('#gearTxt', GEARS[active.gear][0]); text('#fuelTxt', `Diesel ${Math.round(active.fuel)} l`); text('#machineName', active.name + ({ excavator: ' · i skuffa', loader: ' · i skuffa', truck: ' · på planet', dozer: ' · foran skjæret' }[active.key] ?? ''));
+  text('#speed', String(Math.round(kmh))); text('#gearTxt', GEARS[active.gear][0]); text('#fuelTxt', `Diesel ${Math.round(active.fuel)} l`); text('#machineName', active.name + ({ excavator: ' · i skuffa', loader: ' · i skuffa', truck: ' · på planet', dozer: ' · foran skjæret', grader: ' · foran skjæret' }[active.key] ?? ''));
   if (active === person) text('#fuelTxt', '');
   $('#speedArc').style.strokeDasharray = `${270 * clamp(kmh / top, 0, 1)} 360`; $('#fuelArc').style.strokeDasharray = `${270 * clamp(fuel, 0, 1)} 360`; $('#fuelArc').classList.toggle('low', fuel < .15);
   // Lasten akkurat nå i kilo: i skuffa, på planet eller foran skjæret.
-  const pay = active.payload, where = { excavator: 'I skuffa', loader: 'I skuffa', truck: 'På planet', dozer: 'Foran skjæret' }[active.key];
+  const pay = active.payload, where = { excavator: 'I skuffa', loader: 'I skuffa', truck: 'På planet', dozer: 'Foran skjæret', grader: 'Foran skjæret' }[active.key];
   text('#loadKg', where ? `${(Math.round(pay / 10) * 10).toLocaleString('nb-NO')} kg` : '');
   if (!where) text('#loadKg', active.name === 'Vals' ? 'Pakker' : '');
   // Autonivå på bulldoseren vises som et tydelig merke: grønt når det er på.
-  const mode = $('#modeTxt'), doz = world.dozer; mode.hidden = active !== doz;
-  if (active === doz) { mode.classList.toggle('on', !!doz.grade); text('#modeTxt', doz.grade ? (doz.grade.lock ? 'Autonivå på · tomtenivå' : `Autonivå på · ${Math.round(doz.grade.s * 100)} %`) : 'Autonivå av · G'); }
+  const mode = $('#modeTxt'), doz = active.toggleGrade ? active : null; mode.hidden = !doz;
+  if (doz) { mode.classList.toggle('on', !!doz.grade); text('#modeTxt', doz.grade ? (doz.grade.lock ? 'Autonivå på · tomtenivå' : `Autonivå på · ${Math.round(doz.grade.s * 100)} %`) : 'Autonivå av · G'); }
   text('#weightTxt', `Totalvekt ${((active.baseMass + pay) / 1000).toLocaleString('nb-NO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} t`);
   const m = progress.mission(), bar = $('#mission .bar i');
   if (m) {
@@ -353,7 +358,7 @@ function drawHud() {
   const v = active === world.truck ? bed.volume : active.load.v, ore = active === world.truck ? bed.oreVolume : active.load.ore;
   $('#load .bar').hidden = !has;
   if (has) { $('#load i').style.width = Math.min(100, v / active.cap * 100) + '%'; $('#load b').style.width = Math.min(100, ore / active.cap * 100) + '%'; text('#load span', `${m3(v)} av ${m3(active.cap)} m³, ${m3(ore)} malm`); }
-  else if (active === d) text('#load span', (d.grade ? `Autonivå, stigning ${Math.round(d.grade.s * 100)} %` : `Skjær ${Math.round(d.blade * 100)} cm over beltene`) + (Math.abs(d.bladeA) > .02 ? `, vinklet ${Math.round(Math.abs(d.bladeA) * 57.3)}° mot ${d.bladeA > 0 ? 'venstre' : 'høyre'}` : ''));
+  else if (active.toggleGrade) text('#load span', (active.grade ? `Autonivå, stigning ${Math.round(active.grade.s * 100)} %` : `Skjær ${Math.round(active.blade * 100)} cm over bakken`) + (Math.abs(active.bladeA) > .02 ? `, vinklet ${Math.round(Math.abs(active.bladeA) * 57.3)}° mot ${active.bladeA > 0 ? 'venstre' : 'høyre'}` : ''));
   else if (active.key === 'roller') text('#load span', 'Kjør over løs masse til den er hard');
 }
 function drawShop() {
@@ -435,7 +440,7 @@ $('#allKeys').innerHTML = [['W A S D', 'kjør'], ['Mus', 'sikt og grav'], ['Mell
   ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; ') + '<br>Håndkontroll: venstre spak kjører, avtrekkerne er gass og revers, høyre spak sikter eller dreier kameraet. A graver, B tømmer, Y bytter maskin, X bytter fart.';
 $('#shop ul').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !progress.buy(b.dataset.id)) return;
-  applyUpgrades(); drawShop(); sound.chime(); world.say(b.dataset.id === 'dumper' ? `${world.truck.name} er levert. Den står der den gamle sto.` : b.dataset.id === 'roller' ? 'Valsen står klar nede ved mottaket.' : b.dataset.id === 'loader' ? 'Hjullasteren står klar nede ved mottaket.' : 'Montert og klar.');
+  applyUpgrades(); drawShop(); sound.chime(); world.say(b.dataset.id === 'grader' ? 'Veihøvelen står klar nede ved mottaket.' : b.dataset.id === 'drill' ? 'Boreriggen står klar nede ved mottaket.' : b.dataset.id === 'dumper' ? `${world.truck.name} er levert. Den står der den gamle sto.` : b.dataset.id === 'roller' ? 'Valsen står klar nede ved mottaket.' : b.dataset.id === 'loader' ? 'Hjullasteren står klar nede ved mottaket.' : 'Montert og klar.');
 });
 
 /* Merker i verden */

@@ -78,7 +78,12 @@ export function stepVehicle(v, h, t) {
       w.vf = vf; w.braking = Math.abs(w.thr) < .05 || (!w.servo && vf * w.thr < -.4);
       // Belter styres mot en ønsket fart på hver side, hjul får kraft som avtar mot toppfart.
       if (w.servo && !w.braking) jf += w.fmax * clamp((w.thr * w.vmax - vf) / (.2 * w.vmax), -1, 1) * h;
-      else if (!w.braking) jf += w.thr * w.fmax * clamp(1 - vf * Math.sign(w.thr) / w.vmax, 0, 1) * h;
+      else if (!w.braking) {
+        // Motoren har begrenset effekt: full trekkraft bare i lav fart, og mindre jo fortere det går. Slik bremser bakker og bløt mark en tung maskin.
+        let F = w.fmax * clamp(1 - vf * Math.sign(w.thr) / w.vmax, 0, 1);
+        if (w.pmax) F = Math.min(F, w.pmax / Math.max(Math.abs(vf), 1.2));
+        jf += w.thr * F * h;
+      }
       jf -= Math.sign(vf) * Math.min(Math.abs(vf) * B.effMass(w.P, f) * .3, w.rr * w.N * h);   // rullemotstand
     }
     if (w.braking) jf -= vf * B.effMass(w.P, f) * w.brake;

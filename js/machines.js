@@ -230,7 +230,7 @@ class Machine {
     this.nearTrees = nat.trees.filter(t => Math.abs(t.x - x) < 16 && Math.abs(t.z - z) < 16);
     this.nearRocks = nat.rocks.filter(r => Math.abs(r.x - x) < 8 && Math.abs(r.z - z) < 8);
     this.control(dt, inp);
-    if (inp.active) this.fuel = Math.max(0, this.fuel - dt * (.012 + .16 * this.effort + (this.work > .001 ? .06 : 0)));   // liter diesel
+    if (inp.active) this.fuel = Math.max(0, this.fuel - dt * (.012 + .16 * this.effort + (this.work > .001 ? .06 : 0)) * (this.thirst ?? 1));   // liter diesel
     const n = Math.max(1, Math.round(dt / H)), h = dt / n;
     for (let k = 0; k < n; k++) { stepVehicle(this, h, this.w.t); this.forces?.(h); this.collide(h); }
     // Kartkanten og dypt vann stopper maskinen.
@@ -246,7 +246,8 @@ class Machine {
       if (!w.N) continue;
       down++;
       const i = t.index(w.P.x, w.P.z), soft = Math.min(1, t.loose[i] * 3) * (1 - t.pack[i]), moving = Math.abs(w.vf) > .15;
-      w.grip = t.grip(w.P.x, w.P.z); w.rr = .025 + .22 * soft * (w.float ?? 1);
+      // Rullemotstand etter underlag: pakket vei ruller lett, gress og upakket jord holder igjen, og løs masse aller mest.
+      w.grip = t.grip(w.P.x, w.P.z); w.rr = (t.grass[i] > .5 ? .09 : lerp(.075, .02, t.pack[i])) + .22 * soft * (w.float ?? 1);
       if (w.mark) this.w.marks?.stamp(w, w.slipping ? .85 : .4 + .3 * soft);
       t.press(i, dt * w.N / 3e4 * (moving || w.slipping ? 1 : .6));
       if (moving) t.wear(i, w.N, dt * Math.abs(w.vf) * 1.2);   // vekten presser bakken også når maskinen står stille
@@ -416,13 +417,15 @@ export class Excavator extends Machine {
   }
 }
 
+// Dumperstørrelsene: forstørrelse av modellen, hvor mye mer kassa tar, og hvor mye tyngre og sterkere maskinen er.
+export const TRUCKS = [{ type: 'A25', k: 1, capK: 1, heavy: 1 }, { type: 'A40', k: 1.15, capK: 1.8, heavy: 1.65 }, { type: 'A60', k: 1.3, capK: 2.8, heavy: 2.4 }];
 export class Truck extends Machine {
   // Rammestyrt dumper: drift på alle seks hjul, brede lavtrykksdekk og et ledd midt på som styrer.
-  // k er størrelsen: 1 er A25, 1,2 er A40 og 1,4 er A60. Modellen tegnes i grunnstørrelsen og forstørres, mens fysikken får de virkelige målene.
-  constructor(w, x, z, yaw, k = 1) {
-    super(w, { mass: 13000 * k ** 2.6, box: [2.6 * k, 2.4 * k, 7.6 * k], comH: 1.0 * k, clear: .7 * k, top: 3.4 * k });
-    const type = k > 1.3 ? 'A60' : k > 1.1 ? 'A40' : 'A25';
-    Object.assign(this, { name: 'Dumper ' + type, key: 'truck', k, heavy: k ** 2.6, cap: 10, tilt: 0, fmaxAll: 105e3 * k ** 2.6, vtop: 9.5, gravelQueue: 0 });
+  // size velger størrelsen fra TRUCKS. Modellen tegnes i grunnstørrelsen og forstørres, mens fysikken får de virkelige målene.
+  constructor(w, x, z, yaw, size = 0) {
+    const { k, capK, heavy, type } = TRUCKS[size];
+    super(w, { mass: 13000 * heavy, box: [2.6 * k, 2.4 * k, 7.6 * k], comH: 1.0 * k, clear: .7 * k, top: 3.4 * k });
+    Object.assign(this, { name: 'Dumper ' + type, key: 'truck', size, k, capK, heavy, thirst: heavy ** .8, cap: 10, tilt: 0, fmaxAll: 105e3 * heavy, vtop: 9.5, gravelQueue: 0 });
     // Stiv fjæring med lang vandring og høy bæreevne, så full last ikke legger understellet i bakken.
     const o = { n: 6, freq: 3, zeta: .6, rest: .4 * k, fmax: 17500, vmax: 13, muL: 1.15, maxK: 10 }, m = this.model, R = .76, HINGE = 1.2;
     const f = this.frontG = new THREE.Group(); f.position.z = HINGE; m.add(f);
@@ -473,7 +476,7 @@ export class Truck extends Machine {
       decal(wl, 'BLÅFJELL', 1.7, .36, s, s * 1.535, .55, 2.9); lean(wl.children.at(-1));
     }
     this.gate = new THREE.Group(); b.add(this.gate); this.flap = put(this.gate, slab(1.31, 1.61, 1, .08), YEL, 0, -.5, 0);
-    this.bed = new Bed(b); this.bed.wd *= k; this.bed.ln *= k; this.bed.k = k; w.grains.attachBed(b, this.bed, () => this.tilt > .1); this.setCap(10 * k ** 3);
+    this.bed = new Bed(b); this.bed.wd *= k; this.bed.ln *= k; this.bed.k = k; w.grains.attachBed(b, this.bed, () => this.tilt > .1); this.setCap(10 * capK);
     m.scale.setScalar(k);
     this.place(x, z, yaw);
   }
@@ -489,9 +492,9 @@ export class Truck extends Machine {
     this.steer = lerp(this.steer, inp.steer * .6 / (1 + Math.abs(this.speed) * .12), 1 - Math.exp(-dt * 5));
     // Sperret drivverk: kraften går til de hjulene som har last, ikke til dem som henger i lufta.
     // Lavgir: trekkraften øker med lasten, men ikke like mye som vekten. Full dumper drar tyngre, og sterkere motor i verkstedet merkes.
-    const pull = this.fmaxAll * (this.body.mass / this.baseMass) ** .45;
+    const pull = this.fmaxAll * (this.body.mass / this.baseMass) ** .45, power = this.fmaxAll * 1.43;   // 150 kW på den minste, mer med størrelse og motoroppgradering
     let sum = 0; for (const w of this.wheels) sum += w.N;
-    for (const w of this.wheels) { w.thr = inp.thr; w.fmax = sum > 1 ? pull * w.N / sum : pull / 6; w.vmax = this.vtop * (inp.thr < 0 ? .4 : 1) * this.pace; if (w.steers) w.steer = this.steer; }
+    for (const w of this.wheels) { w.thr = inp.thr; w.fmax = sum > 1 ? pull * w.N / sum : pull / 6; w.pmax = sum > 1 ? power * w.N / sum : power / 6; w.vmax = this.vtop * (inp.thr < 0 ? .4 : 1) * this.pace; if (w.steers) w.steer = this.steer; }
     this.tilt = clamp(this.tilt + (inp.active && inp.dump ? .55 : -.8) * dt, 0, 1.02);
     if (this.gravelQueue > 0) {       // grus renner ned fra siloen
       const v = Math.min(this.gravelQueue, dt * 4); this.gravelQueue -= v;
@@ -512,7 +515,7 @@ export class Truck extends Machine {
 export class Dozer extends Machine {
   constructor(w, x, z, yaw) {
     super(w, { mass: 17000, box: [2.7, 2.6, 4.4], comH: .9, clear: .5, top: 3 });
-    Object.assign(this, { name: 'Bulldoser', key: 'dozer', ram: 3, blade: .5, bladeA: 0, bladeW: 4, cap: 5, grade: null, pushed: 0, bladeF: 0, relief: 0 });
+    Object.assign(this, { name: 'Bulldoser', key: 'dozer', ram: 3, bz: 2.85, blade: .5, bladeA: 0, bladeW: 4, cap: 5, grade: null, pushed: 0, bladeF: 0, relief: 0 });
     this.addTracks(1.15, [-1.6, -.55, .55, 1.6], { freq: 3.5, zeta: .8, rest: .22, fmax: 34e3, vmax: 3.2, muF: 1.9, muL: 1.6 });   // høye beltekammer: mye grep
     this.ball(0, 1.4, .6, 1.6); this.ball(0, 1.4, -1.2, 1.6);
     for (const s of [-1.3, 0, 1.3]) this.ball(s, .9, 2.75, .85);
@@ -540,15 +543,16 @@ export class Dozer extends Machine {
   }
   toggleGrade() { this.grade = this.grade ? null : { x: this.x, z: this.z, y: this.y, yaw: this.yaw, s: 0 }; }
   planeY(x, z) { const g = this.grade; return g.y + g.s * ((x - g.x) * Math.sin(g.yaw) + (z - g.z) * Math.cos(g.yaw)); }
-  control(dt, inp) {
+  control(dt, inp) { this.driveTracks(inp); this.work(dt, inp); }
+  // Alt skjæret gjør: løft, vinkel, autonivå og skyving av masse.
+  work(dt, inp) {
     const g = this.grade, yaw = this.yaw;
-    this.driveTracks(inp);
     if (inp.active) {
       this.angleV = lerp(this.angleV ?? 0, (inp.angle ?? 0) * .22, 1 - Math.exp(-dt * 5)); this.bladeA = clamp(this.bladeA + this.angleV * dt, -.44, .44);   // opptil 25 grader til hver side, rundt 13 grader i sekundet
       if (g) { if (!g.lock) g.s = clamp(g.s + inp.lift * dt * .12, -.4, .4); if (Math.abs(this.speed) < .1 && Math.abs(inp.steer) > .1) Object.assign(g, { x: this.x, z: this.z, y: this.planeY(this.x, this.z), yaw }); }
-      else { this.liftV = lerp(this.liftV ?? 0, inp.lift * .28, 1 - Math.exp(-dt * 5)); this.blade = clamp(this.blade + this.liftV * dt, -.55, 1.3); }   // 28 cm i sekundet, med myk start og stopp
+      else { this.liftV = lerp(this.liftV ?? 0, inp.lift * .28, 1 - Math.exp(-dt * 5)); this.blade = clamp(this.blade + this.liftV * dt, this.minBlade ?? -.55, 1.3); }   // 28 cm i sekundet, med myk start og stopp
     }
-    if (g) { this.point(0, 0, 2.85, C); // Står maskinen fast i for dypt kutt, løftes skjæret litt til den får tak igjen.
+    if (g) { this.point(0, 0, this.bz, C); // Står maskinen fast i for dypt kutt, løftes skjæret litt til den får tak igjen.
       this.relief = clamp(this.relief + (this.bladeF > 0 && inp.thr > .3 && this.speed < .6 ? dt * .35 : -dt * .12), 0, .8);
       this.blade = lerp(this.blade, clamp((this.planeY(C.x, C.z) - C.y) / Math.max(.5, this.body.dir(Y, D).y), -.3, 1.4) + this.relief, 1 - Math.exp(-dt * 4)); }   // tynne skjær: aldri mer enn 30 cm per pass
     this.guide.visible = !!g && inp.active;
@@ -558,29 +562,29 @@ export class Dozer extends Machine {
   }
   // Skjæret kutter alt over eggen og legger massen rett foran, så haugen bygger seg opp i selve terrenget.
   plow(dt) {
-    const t = this.w.t, mix = newMix(), hw = this.bladeW / 2, e = this.point(0, this.blade, 2.85, new THREE.Vector3());
+    const t = this.w.t, mix = newMix(), hw = this.bladeW / 2, e = this.point(0, this.blade, this.bz, new THREE.Vector3());
     const left = this.body.dir(C.set(1, 0, 0), C).y, ahead = this.fwd.y; let deep = 0;
     // Vinklet skjær: positiv vinkel har venstre ende bakerst, og massen glir da mot venstre og ut forbi enden.
     const skew = Math.tan(this.bladeA), reach = Math.cos(this.bladeA);
     t.each(e.x, e.z, hw + 1, (i, d, x, z) => {
       const [lx, lz] = this.local(x, z);
       const bz = lz + lx * skew;   // avstand framover, målt fra det vinklede skjæret
-      if (Math.abs(lx) > hw * reach || bz < 2.3 || bz > 3.45 || mix.v > this.cap) return;
-      const cut = t.heightAt(i) - (e.y + lx * left + (lz - 2.85) * ahead);
+      if (Math.abs(lx) > hw * reach || bz < this.bz - .55 || bz > this.bz + .6 || mix.v > this.cap) return;
+      const cut = t.heightAt(i) - (e.y + lx * left + (lz - this.bz) * ahead);
       if (cut > .01) { const got = Math.min(cut, t.loose[i] + dt); t.take(i, got, mix); deep = Math.max(deep, cut - got); }   // løs masse følger med, fast grunn må skrapes
     });
     if (!mix.v) return;
     this.pushed = mix.v; this.bladeF = Math.min(1.2e5, mix.v * 2.4e4 + deep * 2e5); this.w.stats.dug += mix.v * .15;
-    if (Math.random() < .5) { const p = this.at((Math.random() - .5) * this.bladeW, 3.6); this.w.nature.spray(p[0], e.y + .7, p[1], 2, mix, .5, 1.5); this.w.dust(p[0], e.y + .6, p[1], 1.7); }
+    if (Math.random() < .5) { const p = this.at((Math.random() - .5) * this.bladeW, this.bz + .75); this.w.nature.spray(p[0], e.y + .7, p[1], 2, mix, .5, 1.5); this.w.dust(p[0], e.y + .6, p[1], 1.7); }
     const n = Math.max(3, Math.round(this.bladeW / 1.1)), part = mix.v / n;
-    for (let k = 0; k < n; k++) { const lx = (k / (n - 1) - .5) * (this.bladeW - 1.2) * reach, p = this.at(lx + skew * 1.2, 4.15 - lx * skew); t.drop(p[0], p[1], .85, mix, part * 1.001); }
-    if (mix.v > 0) { const p = this.at(skew * 1.2, 4.15); t.drop(p[0], p[1], 1, mix, mix.v); }
+    for (let k = 0; k < n; k++) { const lx = (k / (n - 1) - .5) * (this.bladeW - 1.2) * reach, p = this.at(lx + skew * 1.2, this.bz + 1.3 - lx * skew); t.drop(p[0], p[1], .85, mix, part * 1.001); }
+    if (mix.v > 0) { const p = this.at(skew * 1.2, this.bz + 1.3); t.drop(p[0], p[1], 1, mix, mix.v); }
   }
   // Massen foran skjæret holder igjen.
   forces(h) {
     const v = this.speed;
     if (this.bladeF <= 0 || v < .02) return;
-    this.point(0, .6, 2.9, C); this.body.dir(Z, D);
+    this.point(0, .6, this.bz, C); this.body.dir(Z, D);
     this.body.impulse(D, -Math.min(this.bladeF * h, v * this.body.effMass(C, D)), C);
   }
   after(dt) {
@@ -694,5 +698,74 @@ export class Loader extends Machine {
     this.bucket.rotation.x = -a + lerp(this.lift < .2 ? 0 : -.35, 1.15, this.open);
     this.fill.show(this.load, this.cap);
     for (const [w, g] of this.vis) { g.position.y = w.at.y + this.comH - w.len; g.spin.rotation.x += (w.slipping && !w.braking ? w.thr * 9 : w.vf / w.r) * dt; }
+  }
+}
+
+// Veihøvel: lang ramme med skjæret under midten. Den tar tynne lag og jevner ut, og er raskere enn bulldoseren på vei.
+export class Grader extends Machine {
+  constructor(w, x, z, yaw) {
+    super(w, { mass: 15000, box: [2.5, 2.6, 8.6], comH: 1.0, clear: .55, top: 3.3 });
+    Object.assign(this, { name: 'Veihøvel', key: 'grader', ram: 2, bz: .9, minBlade: -.18, blade: .35, bladeA: 0, bladeW: 3.7, cap: 2.2, grade: null, pushed: 0, bladeF: 0, relief: 0, vtop: 6 });
+    const o = { n: 6, freq: 3, zeta: .65, rest: .3, fmax: 17e3, vmax: 6, muL: 1.2, maxK: 8 }, m = this.model, R = .62; this.vis = [];
+    for (const [z, steers] of [[3.5, true], [-1.9, false], [-3.1, false]]) for (const s of [1, -1]) { const wh = this.addWheel(s * 1.1, z, R, { ...o, steers }); wh.mark = .45; this.vis.push([wh, wheel(m, R, .45, s * 1.1, R, z)]); }
+    this.ball(0, 1.6, 3, 1.3); this.ball(0, 1.7, .2, 1.3); this.ball(0, 1.7, -2.6, 1.45);
+    prof(m, YEL, [[-1.2, 1.55], [-1.2, 2.0], [3.2, 1.75], [3.9, 1.2], [3.9, .95], [3.1, 1.4]], .5);
+    box(m, DARK, 2.2, .22, .3, 0, .95, 3.5); box(m, DARK, .9, .34, 2.4, 0, 1.0, -2.5);
+    prof(m, YEL, [[-4.0, 1.05], [-4.05, 2.1], [-3.7, 2.3], [-1.6, 2.3], [-1.5, 1.05]], 2.1); prof(m, DARK, [[-4.1, .95], [-4.16, 1.7], [-4.0, 1.9], [-3.95, .95]], 2.14); box(m, STRIPE, 1.7, .18, .08, 0, 1.2, -4.2);
+    prof(m, YEL, [[-1.6, 1.5], [-1.6, 3.3], [-.35, 3.3], [0, 2.5], [0, 1.5]], 1.5); prof(m, GLASS, [[-.37, 3.25], [-.03, 2.5], [.02, 2.52], [-.32, 3.27]], 1.3, 0, .01);
+    box(m, GLASS, 1.54, .62, .85, 0, 2.85, -.95); box(m, DARK, 1.62, .07, 1.4, 0, 3.37, -.85); beacon(m, -.5, 3.4, -1.1); cyl(m, DARK, .08, 1.0, .65, 2.8, -2.6);
+    for (const s of [-1, 1]) { box(m, LAMP, .24, .14, .06, s * .5, 3.15, -.18); box(m, RED, .2, .14, .06, s * .85, 1.5, -4.2); decal(m, 'BLÅFJELL G12', 1.5, .3, s, s * 1.055, 1.75, -2.8); }
+    this.cabin = { obj: m, pos: [0, 2.85, -.8] };
+    const b = this.bladeG = new THREE.Group(); m.add(b); b.userData.dirty = true;
+    put(b, new THREE.TorusGeometry(.95, .07, 8, 26).rotateX(Math.PI / 2), DARK, 0, .85, .9);
+    for (const s of [-1, 1]) put(b, new THREE.CylinderGeometry(.05, .05, 1.0, 10), ROD, s * .7, 1.2, .9);
+    const bp = this.bladeP = new THREE.Group(); bp.position.z = .9; b.add(bp);
+    this.bladeM = prof(bp, YEL, [[.05, 0], [-.14, .28], [-.12, .62], [.02, .62], [0, .3], [.16, 0]], 1, 0, .01); this.edge = prof(bp, STEEL, [[.06, -.05], [-.02, .12], [.04, .13], [.2, -.05]], 1, 0, .005);
+    this.guide = new THREE.Mesh(new THREE.PlaneGeometry(4, 26).rotateX(-Math.PI / 2).translate(0, 0, 13), new THREE.MeshBasicMaterial({ color: 0x3aa0ff, transparent: true, opacity: .22, depthWrite: false, side: THREE.DoubleSide }));
+    this.guide.rotation.order = 'YXZ'; this.guide.visible = false; w.scene.add(this.guide);
+    this.place(x, z, yaw);
+  }
+  control(dt, inp) {
+    this.steer = lerp(this.steer, inp.steer * .55 / (1 + Math.abs(this.speed) * .1), 1 - Math.exp(-dt * 5));
+    for (const w of this.wheels) { w.thr = inp.thr; w.vmax = this.vtop * (inp.thr < 0 ? .6 : 1) * this.pace; if (w.steers) w.steer = this.steer; }
+    this.work(dt, inp);
+  }
+  after(dt) {
+    this.bladeG.position.y = this.blade; this.bladeP.rotation.y = this.bladeA; this.bladeM.scale.x = this.edge.scale.x = this.bladeW;
+    for (const [w, g] of this.vis) { g.position.y = w.at.y + this.comH - w.len; g.rotation.y = w.steer; g.spin.rotation.x += (w.slipping && !w.braking ? w.thr * 9 : w.vf / w.r) * dt; }
+  }
+}
+for (const k of ['toggleGrade', 'planeY', 'work', 'plow', 'forces']) Grader.prototype[k] = Dozer.prototype[k];
+
+// Borerigg: borer et hull og lader det. En boret ladning sitter dypere og sprenger et større krater enn dynamitt lagt på bakken.
+export class Drill extends Machine {
+  constructor(w, x, z, yaw) {
+    super(w, { mass: 9000, box: [2.3, 2.6, 4.2], comH: .9, clear: .45, top: 3 });
+    Object.assign(this, { name: 'Borerigg', key: 'drill', ram: 2, bore: 0, work: 0, vtop: 2.6 });
+    this.addTracks(.95, [-1.4, -.45, .45, 1.4], { freq: 3.5, zeta: .8, rest: .2, fmax: 20e3, vmax: 2.6, muF: 1.3, muL: 1.2 });
+    this.ball(0, 1.3, .6, 1.3); this.ball(0, 1.3, -.9, 1.3);
+    const r = this.model; this.rollTracks = [track(r, .95, 3.8, .42, .5), track(r, -.95, 3.8, .42, .5)];
+    box(r, DARK, 1.5, .4, 3.0, 0, .75, 0); prof(r, YEL, [[-1.8, .95], [-1.8, 1.85], [.3, 1.85], [.7, .95]], 1.5);
+    prof(r, YEL, [[-1.3, 1.8], [-1.3, 2.9], [-.3, 2.9], [-.05, 2.2], [-.05, 1.8]], 1.1, -.2); box(r, GLASS, 1.14, .55, .7, -.2, 2.5, -.75); beacon(r, -.2, 2.97, -.9);
+    for (const s of [-1, 1]) decal(r, 'BLÅFJELL B4', 1.2, .26, s, s * .755, 1.42, -.75);
+    const mast = new THREE.Group(); mast.position.set(0, .55, 2.25); r.add(mast);
+    box(mast, DARK, .3, 6.4, .3, 0, 3.2, 0); box(r, DARK, .16, .16, 2.0, 0, 2.2, 1.3).rotation.x = -.55;
+    this.rod = put(mast, new THREE.CylinderGeometry(.06, .06, 5.4, 10), ROD, 0, 3.0, .25); this.head = box(mast, YEL, .5, .5, .5, 0, 5.8, .25);
+    this.cabin = { obj: r, pos: [-.2, 2.45, -.6] };
+    this.place(x, z, yaw);
+  }
+  control(dt, inp) {
+    this.driveTracks(inp);
+    const hold = inp.active && inp.dump, still = Math.abs(this.speed) < .15;
+    if (hold && still && this.bore < 1) {
+      // Boringen tar rundt tre sekunder. Når den er nede, lades hullet.
+      this.bore = Math.min(1, this.bore + dt / 2.8); this.work = .01; const [x, z] = this.at(0, 2.5);
+      if (Math.random() < .5) this.w.dust(x, this.y + .3, z, 1.3);
+      if (this.bore >= 1) this.w.charge?.(x, z, true);
+    } else { this.work = 0; if (!hold) this.bore = Math.max(0, this.bore - dt * 1.4); }
+  }
+  after(dt) {
+    this.head.position.y = 5.8 - this.bore * 4.7; this.rod.position.y = 3.0 - this.bore * 2.6; if (this.work) this.rod.rotation.y += dt * 22;
+    this.side = this.side ?? [0, 0]; this.wheels.forEach(w => { this.side[w.side > 0 ? 0 : 1] += w.vf * dt / 4; }); this.rollTracks.forEach((f, i) => f(this.side[i]));
   }
 }

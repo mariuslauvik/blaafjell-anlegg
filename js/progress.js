@@ -8,7 +8,7 @@ export const saleValue = (m, market = 1, dirtK = 1) => m.ore * PRICE.ore * marke
 // rank er firmanivået som kreves for hvert kjøp, så det alltid er noe nytt å jobbe seg opp til.
 export const UPGRADES = [
   { id: 'bucket', name: 'Større skuff', levels: [1.8, 2.8, 4.2], unit: 'm³', cost: [6000, 18000], rank: [0, 2] },
-  { id: 'dumper', name: 'Større dumper', levels: [1, 1.2, 1.4], labels: ['A25, 13 tonn', 'A40, 21 tonn', 'A60, 31 tonn'], unit: '', cost: [45000, 140000], rank: [2, 4] },
+  { id: 'dumper', name: 'Større dumper', levels: [0, 1, 2], labels: ['A25, 13 tonn', 'A40, 21 tonn', 'A60, 31 tonn'], unit: '', cost: [45000, 140000], rank: [2, 4] },
   { id: 'bed', name: 'Høyere karmer', levels: [10, 15, 22], unit: 'm³', cost: [8000, 24000], rank: [0, 2] },
   { id: 'tank', name: 'Større dieseltank', levels: [100, 160, 240], unit: 'l', cost: [4000, 12000], rank: [0, 2] },
   { id: 'hydraulics', name: 'Raskere hydraulikk', levels: [100, 130, 165], unit: '%', cost: [8000, 26000], rank: [1, 3] },
@@ -16,6 +16,8 @@ export const UPGRADES = [
   { id: 'blade', name: 'Bredere skjær', levels: [4, 5, 6.2], unit: 'm', cost: [7000, 20000], rank: [1, 3] },
   { id: 'roller', name: 'Vals som pakker veien', levels: [0, 1], unit: '', cost: [15000], rank: [1] },
   { id: 'loader', name: 'Hjullaster som laster dumperen', levels: [0, 1], unit: '', cost: [25000], rank: [2] },
+  { id: 'grader', name: 'Veihøvel som finplanerer vei og tomter', levels: [0, 1], unit: '', cost: [35000], rank: [2] },
+  { id: 'drill', name: 'Borerigg for dype sprengninger', levels: [0, 1], unit: '', cost: [40000], rank: [2] },
   { id: 'fuel', name: 'Egen dieseltank ved mottaket', levels: [9, 6, 4], unit: 'kr per liter', cost: [10000, 30000], rank: [1, 3] },
   { id: 'blast', name: 'Sprengningssertifikat', levels: [1500, 900, 500], unit: 'kr per ladning', cost: [12000, 35000], rank: [1, 3] },
   { id: 'deal', name: 'Avtale med smelteverket', levels: [0, 15, 30], unit: '% bedre malmpris', cost: [20000, 60000], rank: [2, 4] },
