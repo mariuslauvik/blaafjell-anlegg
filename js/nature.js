@@ -102,7 +102,7 @@ export class Nature {
       if (near(x, z, { x: -64, z: 74 }, 27) || near(x, z, GRAVEL, 12) || near(x, z, POCKET, 21) || near(x, z, VEIN, 13) || pathDist(x, z) < 8) continue;
       if (Math.abs(x - PLOT.x) < 10 && Math.abs(z - PLOT.z) < 10) continue;
       if (this.trees.some(o => Math.hypot(o.x - x, o.z - z) < 2.6)) continue;
-      // state: 0 står, 1 faller, 2 ligger
+      // state: 0 står, 1 faller, 2 ligger, 3 ryddet bort. Et felt tre blir liggende noen sekunder og forsvinner så.
       const tr = { id: this.trees.length, x, z, y, size: .75 + .75 * hash(k, 4), rot: hash(k, 5) * 6.28, state: 0, fall: 0, v: 0, dir: 0 };
       this.trees.push(tr); this.treeAt.set(this.t.index(x, z), tr);
     }
@@ -136,7 +136,8 @@ export class Nature {
   treeMatrix(t) {
     Q.setFromAxisAngle(UP, t.rot);
     if (t.state) { const s = Math.sin(t.fall); Q.premultiply(Q2.setFromUnitVectors(UP, AX.set(Math.sin(t.dir) * s, Math.cos(t.fall), Math.cos(t.dir) * s))); }
-    return M.compose(V.set(t.x, t.y, t.z), Q, S.setScalar(t.size));
+    const left = t.state === 3 ? 0 : 1 - (t.sink ?? 0);
+    return M.compose(V.set(t.x, t.y - (1 - left) * .4, t.z), Q, S.setScalar(t.size * left));
   }
   // Vinkelen fra loddrett når treet ligger langs bakken.
   fallEnd(t) {
@@ -256,13 +257,18 @@ export class Nature {
     // Ett liggende tre per bilde rettes etter bakken, i tilfelle den er endret under det.
     const lying = this.trees[this.turn = (this.turn + 1) % this.trees.length];
     if (lying.state === 2 && !this.moving.includes(lying)) this.moving.push(lying);
+    const LIE = 5, FADE = 1.5;   // sekunder treet ligger, og tiden det bruker på å forsvinne
     if (this.moving.length) {
       this.moving = this.moving.filter(t => {
         const end = this.fallEnd(t); let keep = true;
         if (t.state === 1) {
           t.v += Math.sin(t.fall + .08) * 2.4 * dt; t.fall += t.v * dt;
           if (t.fall >= end) { t.fall = end; if (t.v > .6) this.onLand?.(t); t.v *= -.22; if (Math.abs(t.v) < .25) { t.state = 2; t.v = 0; } }
-        } else { t.fall += (end - t.fall) * Math.min(1, dt * 6); keep = t.pushed || Math.abs(end - t.fall) > .003; t.pushed = false; }
+        } else {
+          t.fall += (end - t.fall) * Math.min(1, dt * 6); t.pushed = false;
+          t.age = (t.age ?? 0) + dt; t.sink = clamp((t.age - LIE) / FADE, 0, 1);
+          if (t.sink >= 1) { t.state = 3; keep = false; }
+        }
         t.y += (this.t.sample(t.x, t.z) + (t.state === 2 ? .15 : 0) - t.y) * Math.min(1, dt * 6);
         this.treeMesh.setMatrixAt(t.id, this.treeMatrix(t));
         return keep;
@@ -301,7 +307,7 @@ export class Nature {
   load(o) {
     for (const [id, x, z, dir] of o.down) {
       const t = this.trees[id]; if (!t) continue;
-      Object.assign(t, { x, z, dir, state: 2 }); t.y = this.t.sample(x, z) + .15; t.fall = this.fallEnd(t); this.treeMesh.setMatrixAt(id, this.treeMatrix(t));
+      Object.assign(t, { x, z, dir, state: 3 }); t.y = this.t.sample(x, z); this.treeMesh.setMatrixAt(id, this.treeMatrix(t));   // felte trær er ryddet bort
     }
     this.felled = o.felled;
     o.rocks.forEach(([x, z], i) => { const r = this.rocks[i]; if (r) Object.assign(r, { x, z, y: this.t.sample(x, z) + r.r * r.sink }); });

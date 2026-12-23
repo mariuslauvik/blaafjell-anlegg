@@ -7,31 +7,53 @@ float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}`;
 
+// Fotoskannede teksturer fylles inn av looks.js. Til de er lastet (PHOTO), brukes støyteksturene.
+const PHOTO = ['tSoilA', 'tSoilN', 'tGrassA', 'tGrassN', 'tRockA', 'tGravA', 'tGravN'];
 function groundMaterial(tex) {
   const m = new THREE.MeshStandardMaterial({ roughness: .97, metalness: 0 });
+  m.photo = Object.fromEntries(PHOTO.map(k => [k, { value: null }]));
   m.onBeforeCompile = s => {
-    s.uniforms.tLum = { value: tex.lum }; s.uniforms.tNrm = { value: tex.nrm };
+    s.uniforms.tLum = { value: tex.lum }; s.uniforms.tNrm = { value: tex.nrm }; Object.assign(s.uniforms, m.photo);
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 splat;attribute vec2 deep;varying vec4 vSplat;varying vec2 vDeep;varying vec3 vP;varying vec3 vN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplat=splat;vDeep=deep;vP=position;vN=normal;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D tLum,tNrm;varying vec4 vSplat;varying vec2 vDeep;varying vec3 vP;varying vec3 vN;' + NOISE)
+      .replace('#include <common>', `#include <common>\nuniform sampler2D tLum,tNrm,${PHOTO.join(',')};varying vec4 vSplat;varying vec2 vDeep;varying vec3 vP;varying vec3 vN;` + NOISE)
       .replace('#include <color_fragment>', `
         vec2 p=vP.xz;float big=vn(p*.045),mid=vn(p*.4+7.);
         // Samme tekstur i to størrelser, så mønsteret ikke gjentar seg synlig.
         vec4 l=texture2D(tLum,p*.31)*.62+texture2D(tLum,p*.067+.4)*.38;
         float lr=texture2D(tLum,vec2(vP.x+vP.z,vP.y*1.4)*.2).b;
         vec3 dirt=mix(vec3(.30,.115,.05),vec3(.47,.215,.10),big*.6+mid*.4)*(.3+1.4*l.r);
+        #ifdef PHOTO
+        // To størrelser av hvert bilde, og en langsom lys/mørk-variasjon, skjuler at flisene gjentar seg.
+        vec3 aS=mix(texture2D(tSoilA,p*.37).rgb,texture2D(tSoilA,p*.083+.4).rgb,.4);
+        vec3 aG=mix(texture2D(tGrassA,p*.41).rgb,texture2D(tGrassA,p*.071+.2).rgb,.45);
+        vec3 aR=texture2D(tRockA,vec2(vP.x+vP.z,vP.y*1.4)*.13).rgb;
+        vec3 aV=texture2D(tGravA,p*.45).rgb;
+        dirt=aS*vec3(1.25,1.0,.85)*(.7+.6*(big*.6+mid*.4));
+        #endif
         dirt*=mix(vec3(1.),vec3(.55,.5,.5),clamp(vDeep.y*.16,0.,.8));
         vec3 packed=mix(vec3(.40,.25,.16),vec3(.50,.33,.21),big)*(.65+.7*l.r);
+        #ifdef PHOTO
+        packed=mix(aS,vec3(dot(aS,vec3(.34))),.45)*vec3(1.9,1.5,1.15)*(.85+.3*big);
+        #endif
         dirt=mix(dirt,packed,vSplat.w*.8);
         vec3 stone=mix(vec3(.21,.20,.19),vec3(.30,.29,.27),big)*(.3+1.3*lr);
+        vec3 grav=vec3(.52,.51,.49)*(.25+1.5*l.a);
+        #ifdef PHOTO
+        stone=mix(aR,vec3(dot(aR,vec3(.34))),.55)*(.75+.5*big);
+        grav=aV*(.8+.3*mid);
+        #endif
         dirt=mix(dirt,stone,vDeep.x);
         float gravAmt=smoothstep(.15,.6,vSplat.y+(l.r-.5)*.4);
-        dirt=mix(dirt,vec3(.52,.51,.49)*(.25+1.5*l.a),gravAmt);
+        dirt=mix(dirt,grav,gravAmt);
         vec3 ore=mix(vec3(.01,.05,.32),vec3(.04,.22,.68),l.a)*(.5+l.r);
         dirt=mix(dirt,ore,smoothstep(.42,.62,vSplat.z*.75+l.r*.35+(mid-.5)*.2));
         vec3 grass=mix(vec3(.07,.20,.035),vec3(.19,.34,.07),big)*(.35+1.3*l.g);
+        #ifdef PHOTO
+        grass=aG*vec3(.62,1.05,.42)*(.7+.7*big);
+        #endif
         grass=mix(grass,vec3(.33,.36,.12)*(.5+l.g),smoothstep(.6,.9,vn(p*.11+3.))*.45);
         float steep=smoothstep(.80,.64,normalize(vN).y);
         grass=mix(grass,stone,steep*smoothstep(.35,.6,lr+mid*.3));
@@ -41,8 +63,14 @@ function groundMaterial(tex) {
         col=mix(col,vec3(.86,.89,.93),smoothstep(66.,84.,vP.y+big*14.)*smoothstep(.5,.72,normalize(vN).y));
         diffuseColor.rgb=col;`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        {vec4 nt=texture2D(tNrm,p*.31)*2.-1.;
-        vec2 bump=mix(mix(nt.rg*1.2,nt.rg*.35,edge),nt.ba*1.4,gravAmt*(1.-edge))*(1.-vSplat.w*.5)*smoothstep(110.,15.,length(vViewPosition));
+        {
+        #ifdef PHOTO
+        vec2 bump=mix(mix(texture2D(tSoilN,p*.37).rg*2.-1.,texture2D(tGrassN,p*.41).rg*2.-1.,edge),texture2D(tGravN,p*.45).rg*2.-1.,gravAmt*(1.-edge))*1.5;
+        #else
+        vec4 nt=texture2D(tNrm,p*.31)*2.-1.;
+        vec2 bump=mix(mix(nt.rg*1.2,nt.rg*.35,edge),nt.ba*1.4,gravAmt*(1.-edge));
+        #endif
+        bump*=(1.-vSplat.w*.5)*smoothstep(110.,15.,length(vViewPosition));
         normal=normalize(normal+(viewMatrix*vec4(bump.x,0.,bump.y,0.)).xyz);}`);
   };
   return m;

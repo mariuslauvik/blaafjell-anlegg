@@ -29,7 +29,10 @@ For å fortsette med Claude Code: åpne mappa som prosjekt, og be Claude lese de
 | `js/debris.js` | Klumper som faller med ekte volum, og støv |
 | `js/nature.js` | Trær (står, faller, blir liggende), gress, stein, krystaller |
 | `js/landscape.js`, `js/textures.js` | Bakke, vann, himmel og teksturer |
-| `js/main.js` | Spill-løkka, kamera, styring, HUD, lagring |
+| `js/looks.js` | Kontaktskygger (N8AO), himmellys og fotoskannede bakketeksturer fra Poly Haven. Lastes fra nettet, og spillet faller tilbake til det gamle utseendet uten |
+| `js/marks.js` | Spor etter hjul og belter som legges på bakken og blekner |
+| `js/sound.js` | All lyd i WebAudio: motor, hydraulikk, belter, dekk, ryggealarm og dunk |
+| `js/main.js` | Spill-løkka, kamera, styring, HUD, lagring. `feel` samler støt, kamerarystelser og lydstyring |
 | `js/progress.js` | Oppdrag, priser, oppgraderinger |
 | `test/terrain.test.mjs` | Enhetstester: `node --test test/*.test.mjs` |
 | `test/drive.js` | Autopilot for prøvekjøring i nettleserkonsollen: `await import('/test/drive.js')` |
@@ -52,7 +55,13 @@ Prøvekjørt i nettleseren og fungerer:
 Kjente svakheter:
 - Bulldoseren kan gå rundt hvis den kjøres rett utfor den råeste skrenten (ca. 52°). `R` retter opp maskinen.
 - Dumperen kan felle små trær i høy fart.
-- Maskinmodellene er fortsatt enkle, kantete former. Trær og bakke er løftet, maskinene ikke.
+- Maskinene har fått avrundede former, slitt lakk, søle, varselstriper og navn (tredje runde), men er fortsatt bygget av enkle former i kode.
+- Grafikken i `js/looks.js` hentes fra jsdelivr, unpkg og Poly Haven når spillet starter. Den er ikke prøvd i artifact-versjonen på claude.ai.
+- På gravemaskin og bulldoser er A og D snudd ved rygging, så de styrer som en bil.
+- Felte trær forsvinner etter fem sekunder, så de ikke sperrer veien. Stokker som lå igjen i en lagring, ryddes bort ved innlasting.
+- `V` bytter fartsmodus per maskin (treg, middels, rask). Toppfarten senkes, trekkraften er den samme.
+- Bulldoseren har fått mer grep på beltene (muF 1,9 mot 1,2 før).
+- Kjørefølelsen (fjerde runde) er prøvd i nettleseren uten feil, men lyden er ikke vurdert med ørene. Lydnivåer og rystelser kan trenge justering.
 - Berøringsstyring og gravemaskinens arm er ikke prøvd på nytt etter ombyggingen utover lasting fra malmlomma.
 - Gamle lagringer fra første versjon blir forkastet (lagringsformatet er versjon 2).
 

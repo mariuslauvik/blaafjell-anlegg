@@ -1,28 +1,71 @@
-// Motor og graving laget direkte i WebAudio, uten lydfiler.
+// All lyd lages direkte i WebAudio, uten lydfiler: motor, hydraulikk, graving, belter, dekk, ryggealarm og dunk.
+const BASE = { excavator: 26, truck: 31, dozer: 23, roller: 28 };   // motorens grunntone i Hz på tomgang
 export class Sound {
-  constructor() { this.muted = false; }
+  constructor() { this.muted = false; this.rpm = 0; this.beepT = 0; }
   start() {
     if (this.ctx) return;
     const C = window.AudioContext || window.webkitAudioContext;
     if (!C) return;
     const c = this.ctx = new C();
-    this.out = c.createGain(); this.out.gain.value = .5; this.out.connect(c.destination);
-    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 260; this.lp = lp;
-    this.eng = c.createGain(); this.eng.gain.value = 0; lp.connect(this.eng).connect(this.out);
-    this.osc = [1, 1.51, .5].map(k => { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 40 * k; o.connect(lp); o.start(); return [o, k]; });
+    this.out = c.createGain(); this.out.gain.value = this.muted ? 0 : .5;
+    const comp = c.createDynamicsCompressor(); this.out.connect(comp).connect(c.destination);
     const buf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    const n = c.createBufferSource(); n.buffer = buf; n.loop = true;
-    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 520; bp.Q.value = .6;
-    this.dirt = c.createGain(); this.dirt.gain.value = 0; n.connect(bp).connect(this.dirt).connect(this.out); n.start();
+    this.noiseBuf = buf;
+    const gain = (v = 0) => { const g = c.createGain(); g.gain.value = v; return g; };
+    const filter = (type, f, q = .7) => { const b = c.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
+    const osc = (type, f) => { const o = c.createOscillator(); o.type = type; o.frequency.value = f; o.start(); return o; };
+    // Støy gjennom et filter, med egen styrke.
+    const noise = (type, f, q) => { const n = c.createBufferSource(); n.buffer = buf; n.loop = true; n.start(Math.random()); const fl = filter(type, f, q), g = gain(); n.connect(fl).connect(g).connect(this.out); return [g, fl]; };
+    // Motor: tre toner gjennom myk klipping og lavpass. En langsom svingning på halv takt gir ujevn dieselgange.
+    const shape = c.createWaveShaper(), curve = new Float32Array(257);
+    for (let i = 0; i < 257; i++) curve[i] = Math.tanh((i / 128 - 1) * 2.6);
+    shape.curve = curve;
+    this.lump = gain(1); this.lp = filter('lowpass', 240, 1.2); this.eng = gain();
+    this.lump.connect(shape).connect(this.lp).connect(this.eng).connect(this.out);
+    this.osc = [['sawtooth', 1, .6], ['sawtooth', 2.02, .22], ['square', .5, .4]].map(([type, k, v]) => { const o = osc(type, 30 * k), g = gain(v); o.connect(g).connect(this.lump); return [o, k]; });
+    this.lfo = osc('sine', 15); this.lfoDepth = gain(.45); this.lfo.connect(this.lfoDepth).connect(this.lump.gain);
+    [this.rumble] = noise('lowpass', 110);
+    // Hydraulikk: sus og en tynn hvin som stiger når sylindrene går fort.
+    [this.hiss] = noise('bandpass', 950, 3);
+    this.whineOsc = osc('triangle', 400); this.whine = gain(); this.whineOsc.connect(this.whine).connect(this.out);
+    [this.dirt, this.dirtF] = noise('bandpass', 520, .6);
+    // Belter klaprer i takt med farten, hjul gir en jevn rulling.
+    [this.clat] = noise('highpass', 1700); this.clatOsc = osc('square', 8); this.clatDepth = gain(); this.clatOsc.connect(this.clatDepth).connect(this.clat.gain);
+    [this.roll] = noise('lowpass', 420);
+    this.beepOsc = osc('square', 1150); this.beep = gain(); this.beepOsc.connect(this.beep).connect(this.out);
   }
-  update(effort, speed, digging) {
+  // s: key, effort (0–1), speed (m/s), top (toppfart), tracked, work, hyd (0–1), slip (0–1), reverse
+  update(dt, s) {
     if (!this.ctx) return;
-    const t = this.ctx.currentTime, f = 34 + effort * 22 + Math.abs(speed) * 3.2;
-    for (const [o, k] of this.osc) o.frequency.setTargetAtTime(f * k, t, .12);
-    this.lp.frequency.setTargetAtTime(200 + effort * 260, t, .1);
-    this.eng.gain.setTargetAtTime(.1 + effort * .1, t, .1);
-    this.dirt.gain.setTargetAtTime(digging ? .22 : 0, t, .06);
+    const t = this.ctx.currentTime, set = (p, v, k = .08) => p.setTargetAtTime(v, t, k);
+    const v = Math.min(1, Math.abs(s.speed) / s.top), load = Math.min(1, s.effort * (1 - v * .5) + (s.work ? .35 : 0) + s.hyd * .3);
+    const want = .12 + .5 * s.effort + .3 * v + (s.work ? .15 : 0) + s.hyd * .15;
+    this.rpm += (want - this.rpm) * (1 - Math.exp(-dt * (want > this.rpm ? 3.5 : 1.5)));
+    const f = (BASE[s.key] ?? 28) * (1 + 1.7 * this.rpm);
+    for (const [o, k] of this.osc) set(o.frequency, f * k, .05);
+    set(this.lfo.frequency, f / 2, .05); set(this.lfoDepth.gain, .5 - .3 * this.rpm);
+    set(this.lp.frequency, 170 + 520 * load + 260 * this.rpm); set(this.eng.gain, .085 + .08 * load + .05 * this.rpm);
+    set(this.rumble.gain, .05 + .12 * load);
+    set(this.hiss.gain, s.hyd * .07, .05); set(this.whine.gain, s.hyd * .022, .05); set(this.whineOsc.frequency, 360 + 260 * s.hyd, .1);
+    set(this.dirt.gain, s.work ? .2 : 0, .06); set(this.dirtF.frequency, 420 + 300 * v);
+    const clat = s.tracked ? Math.min(1, Math.abs(s.speed) / 2.5) * .028 : 0;
+    set(this.clat.gain, clat); set(this.clatDepth.gain, clat); set(this.clatOsc.frequency, Math.max(2, Math.abs(s.speed) / .3), .1);
+    set(this.roll.gain, s.tracked ? 0 : v * .1 + s.slip * .12);
+    this.beepT = s.reverse ? this.beepT + dt : 0;
+    set(this.beep.gain, s.reverse && this.beepT % 1 < .5 ? .03 : 0, .01);
+  }
+  // Et dumpt slag, for landinger, støt og trær som faller. k er styrken fra 0 til 1.
+  thump(k) {
+    if (!this.ctx || this.muted) return;
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(36, t + .2);
+    g.gain.setValueAtTime(.7 * k, t); g.gain.exponentialRampToValueAtTime(.0001, t + .32);
+    o.connect(g).connect(this.out); o.start(t); o.stop(t + .35);
+    const n = c.createBufferSource(), f = c.createBiquadFilter(), ng = c.createGain();
+    n.buffer = this.noiseBuf; f.type = 'lowpass'; f.frequency.value = 500 + 900 * k;
+    ng.gain.setValueAtTime(.35 * k, t); ng.gain.exponentialRampToValueAtTime(.0001, t + .16);
+    n.connect(f).connect(ng).connect(this.out); n.start(t, Math.random()); n.stop(t + .2);
   }
   chime() {
     if (!this.ctx || this.muted) return;

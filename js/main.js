@@ -5,11 +5,13 @@ import { makeTextures } from './textures.js';
 import { Debris, Dust } from './debris.js';
 import { Landscape, makeSky } from './landscape.js';
 import { Nature } from './nature.js';
-import { Excavator, Truck, Dozer, Roller, useSoilMap } from './machines.js';
+import { Excavator, Truck, Dozer, Roller, useSoilMap, GEARS } from './machines.js';
 import { buildSite, SHED } from './site.js';
 import { Progress, UPGRADES, MISSIONS, PLOT_PAY, plotShare, saleValue } from './progress.js';
 import { Sound } from './sound.js';
 import { saveGame, loadGame, clearGame } from './storage.js';
+import { makePost, loadSkyLight, loadGround } from './looks.js';
+import { Marks } from './marks.js';
 
 const $ = s => document.querySelector(s);
 const kr = n => Math.round(n).toLocaleString('nb-NO') + ' kr';
@@ -37,6 +39,10 @@ const sky = makeSky(scene, sunDir), site = buildSite(scene, terrain), sound = ne
 // Himmelen lyser også opp og speiler seg i lakk, glass og vann.
 { const pm = new THREE.PMREMGenerator(renderer), s = new THREE.Scene(); s.add(sky); scene.environment = pm.fromScene(s, 0, 1, 4000).texture; scene.add(sky); pm.dispose(); }
 scene.environmentIntensity = .8;
+// Kontaktskygger, ekte himmellys og fotoskannet bakke hentes utenfra. Uten nett tegnes spillet som før.
+const hemi = scene.children.find(o => o.isHemisphereLight), post = await makePost(renderer, scene, camera);
+loadSkyLight(scene, sunDir).then(ok => { if (ok) { scene.environmentIntensity = .85; hemi.intensity = .15; } });
+loadGround(land.material, land.material.photo, renderer.capabilities.getMaxAnisotropy());
 const progress = new Progress();
 const TIMBER = 90, said = { text: '', left: 0 };
 let sale = 0, saleIdle = 0, active, dirtySave = false;
@@ -53,9 +59,9 @@ const world = {
     } else { const i = terrain.index(x, z); if (!terrain.locked(i)) terrain.add(i, v / (CELL * CELL), ore / v, gravel / v); }
   },
 };
-const debris = new Debris(world, tex.soil), dust = new Dust(scene);
+const debris = new Debris(world, tex.soil), dust = new Dust(scene), trails = world.marks = new Marks(scene, terrain);
 nature.onFell = () => { progress.money += TIMBER; };
-nature.onLand = t => { for (let k = 0; k < 6; k++) dust.puff(t.x + Math.sin(t.dir) * k * 1.5 * t.size, t.y + .5, t.z + Math.cos(t.dir) * k * 1.5 * t.size, 2); };
+nature.onLand = t => { feel.hit(.5 * Math.min(1, 40 / (10 + Math.hypot(t.x - active.x, t.z - active.z)))); for (let k = 0; k < 6; k++) dust.puff(t.x + Math.sin(t.dir) * k * 1.5 * t.size, t.y + .5, t.z + Math.cos(t.dir) * k * 1.5 * t.size, 2); };
 
 world.excavator = new Excavator(world, POCKET.x - 8, POCKET.z + 4, 2);
 world.truck = new Truck(world, POCKET.x - 15.5, POCKET.z - .5, -.74);
@@ -91,6 +97,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyM') world.say(sound.toggle() ? 'Lyden er av.' : 'Lyden er på.');
   if (e.code === 'KeyG' && active === world.dozer) { world.dozer.toggleGrade(); world.say(world.dozer.grade ? 'Autonivå på. Q og E endrer stigningen.' : 'Autonivå av.'); }
   if (e.code === 'KeyF') fillGravel();
+  if (e.code === 'KeyV') { active.gear = (active.gear + 1) % GEARS.length; world.say(`Fart: ${GEARS[active.gear][0].toLowerCase()}`); drawKeys(); dirtySave = true; }
   if (e.code === 'KeyR') { active.place(active.x, active.z, active.yaw); world.say('Maskinen er rettet opp.'); }
 });
 addEventListener('keyup', e => keys.delete(e.code));
@@ -124,7 +131,7 @@ const IDLE = { thr: 0, steer: 0, lift: 0, active: false };
 function readInput() {
   return {
     active: true, dig: mouse.left, dump: down('Space'), aim: mouse.seen ? findAim() : null,
-    thr: down('KeyW') - down('KeyS'), steer: down('KeyA') - down('KeyD'), lift: down('KeyE') - down('KeyQ'),
+    thr: down('KeyW') - down('KeyS'), steer: down('KeyA') - down('KeyD'), lift: down('KeyE') - down('KeyQ'), angle: down('KeyZ') - down('KeyC'),
   };
 }
 function fillGravel() {
@@ -135,8 +142,35 @@ function fillGravel() {
   progress.money -= cost; t.gravelQueue += room; world.say(`Fyller ${m3(room)} m³ grus for ${kr(cost)}.`);
 }
 
+/* ---------- Kjørefølelse ---------- */
+// Støt og tungt arbeid rister kameraet og gir dunk. hyd er hvor fort hydraulikken går akkurat nå.
+const feel = {
+  trauma: 0, rumble: 0, hyd: 0, of: null, vel: new THREE.Vector3(), tilt: 0, blade: 0, bladeA: 0,
+  hit(k) { if (k > .12) { this.trauma = Math.max(this.trauma, Math.min(1, k)); sound.thump(Math.min(1, k)); } },
+  update(dt) {
+    const m = active, v = m.body.vel, e = world.excavator, t = world.truck, d = world.dozer;
+    // Et brått hopp i farten er et støt: en landing, en stein eller en kollisjon.
+    if (this.of === m && v.lengthSq() > 1e-4) this.hit((this.vel.distanceTo(v) - 9.81 * dt - .55) / 3.5);
+    this.of = m; this.vel.copy(v);
+    const hyd = m === e ? tmp.copy(e.tipVel).sub(v).length() / 5 : m === t ? Math.abs(t.tilt - this.tilt) / dt / .7 : m === d ? Math.abs(d.blade - this.blade) / dt / .8 + Math.abs(d.bladeA - this.bladeA) / dt / .5 : 0;
+    this.hyd += (clamp(hyd, 0, 1) - this.hyd) * (1 - Math.exp(-dt * 10)); this.tilt = t.tilt; this.blade = d.blade; this.bladeA = d.bladeA;
+    const rumble = (m.work > .001 ? .5 : 0) + (m === d && d.pushed > 0 ? .5 : 0) + m.effort * .12;
+    this.rumble += (rumble - this.rumble) * (1 - Math.exp(-dt * 6));
+    this.trauma = Math.max(0, this.trauma - dt * 1.6);
+    sound.update(dt, { key: m.key, effort: m.effort, speed: m.speed, top: m.vtop ?? 3.4, tracked: m === e || m === d, hyd: this.hyd, slip: clamp(m.slip, 0, 1),
+      work: m.work > .001 || (m === d && d.pushed > 0) || (t.tilt > .5 && t.bed.volume > .2), reverse: m.speed < -.25 && m.effort > .2 });
+  },
+  // Legges på kameraet etter at det har funnet plassen sin, så selve kamerabanen ikke forstyrres.
+  shake() {
+    const a = this.trauma * this.trauma * .32 + this.rumble * .022;
+    camera.position.x += a * Math.sin(time * 47); camera.position.y += a * Math.sin(time * 61 + 1); camera.rotation.z += a * .03 * Math.sin(time * 53 + 2);
+    const fov = 55 + 6 * clamp(Math.abs(active.speed) / 9, 0, 1);
+    if (Math.abs(fov - camera.fov) > .02) { camera.fov += (fov - camera.fov) * .08; camera.updateProjectionMatrix(); }
+  },
+};
+
 /* ---------- Kamera ---------- */
-const tmp = new THREE.Vector3();
+const tmp = new THREE.Vector3(), camHome = new THREE.Vector3();
 function moveCamera(dt, snap) {
   if (down('ArrowLeft')) { cam.yaw += dt * 1.8; cam.touched = 0; } if (down('ArrowRight')) { cam.yaw -= dt * 1.8; cam.touched = 0; }
   if (down('ArrowUp')) cam.pitch = clamp(cam.pitch + dt, .08, 1.35); if (down('ArrowDown')) cam.pitch = clamp(cam.pitch - dt, .08, 1.35);
@@ -164,11 +198,11 @@ $('#fleet').addEventListener('click', e => { const b = e.target.closest('button'
 const HELP = {
   excavator: [['W A S D', 'kjør'], ['Mus', 'sikt'], ['Venstre museknapp', 'grav'], ['Mellomrom', 'tøm skuffa']],
   truck: [['W A S D', 'kjør'], ['Mellomrom', 'tipp'], ['F', 'fyll grus ved lageret']],
-  dozer: [['W A S D', 'kjør'], ['Q E', 'skjær ned og opp'], ['G', 'autonivå']],
+  dozer: [['W A S D', 'kjør'], ['Q E', 'skjær ned og opp'], ['Z C', 'vinkle skjæret'], ['G', 'autonivå']],
   roller: [['W A S D', 'kjør og pakk veien']],
 };
 const COMMON = [['Høyre museknapp', 'drei kamera'], ['Hjul', 'zoom'], ['R', 'rett opp'], ['M', 'lyd']];
-function drawKeys() { $('#keys').innerHTML = [...HELP[active.key], ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; '); }
+function drawKeys() { $('#keys').innerHTML = [...HELP[active.key], ['V', `fart: ${GEARS[active.gear][0].toLowerCase()}`], ...COMMON].map(([k, t]) => `<kbd>${k}</kbd> ${t}`).join(' &nbsp; '); }
 const text = (s, v) => { const e = $(s); if (e.textContent !== v) e.textContent = v; };
 function drawHud() {
   text('#money', kr(progress.money));
@@ -182,7 +216,7 @@ function drawHud() {
   const v = active === world.truck ? bed.volume : active.load.v, ore = active === world.truck ? bed.oreVolume : active.load.ore;
   $('#load .bar').hidden = !has;
   if (has) { $('#load i').style.width = Math.min(100, v / active.cap * 100) + '%'; $('#load b').style.width = Math.min(100, ore / active.cap * 100) + '%'; text('#load span', `${m3(v)} av ${m3(active.cap)} m³, ${m3(ore)} malm`); }
-  else if (active === d) text('#load span', d.grade ? `Autonivå, stigning ${Math.round(d.grade.s * 100)} %` : `Skjær ${Math.round(d.blade * 100)} cm over beltene`);
+  else if (active === d) text('#load span', (d.grade ? `Autonivå, stigning ${Math.round(d.grade.s * 100)} %` : `Skjær ${Math.round(d.blade * 100)} cm over beltene`) + (Math.abs(d.bladeA) > .02 ? `, vinklet ${Math.round(Math.abs(d.bladeA) * 57.3)}° mot ${d.bladeA > 0 ? 'venstre' : 'høyre'}` : ''));
   else text('#load span', 'Kjør over løs masse til den er hard');
 }
 function drawShop() {
@@ -261,7 +295,7 @@ function step(dt) {
   const done = progress.check(world);
   if (done) { world.say(`${done.title}: fullført, +${kr(done.pay)}`); sound.chime(); }
   if (said.left > 0 && (said.left -= dt) <= 0) $('#msg').classList.remove('on');
-  sound.update(active.effort, active.speed, active.work > .001 || (active === world.dozer && active.pushed > 0) || world.truck.tilt > .5 && world.truck.bed.volume > .2);
+  feel.update(dt);
   if ((slow += dt) > .7) {
     slow = 0; drawMap(); nature.drawCrystals(); if (!$('#shop').hidden) drawShop();
     plotNow = plotShare(terrain, site.level);
@@ -271,7 +305,7 @@ function step(dt) {
   if ((saveIn -= dt) < 0) { saveIn = 15; store(); }
 }
 function resize() {
-  renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight, false); post?.resize(innerWidth, innerHeight, detail); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
 let frames = 0, spent = 0, tick = 0;
@@ -287,23 +321,23 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (last) adapt(now - last);
   const dt = Math.min(.05, (now - last) / 1000 || .016); last = now; time += dt;
-  if (playing) { step(dt); moveCamera(dt); drawHud(); drawMarks(); } else introCamera(time);
+  if (playing) { step(dt); moveCamera(dt); camHome.copy(camera.position); feel.shake(); drawHud(); drawMarks(); render(); camera.position.copy(camHome); return; } else introCamera(time);
   render();
 }
 function render() {
-  sky.position.copy(camera.position); sky.material.uniforms.time.value = time; land.waterT.value = time; dust.mat.uniforms.uScale.value = renderer.domElement.height * .9;
+  sky.position.copy(camera.position); sky.material.uniforms.time.value = time; trails.time.value = time; land.waterT.value = time; dust.mat.uniforms.uScale.value = renderer.domElement.height * .9;
   const c = playing ? cam.look : tmp.set(world.excavator.x, world.excavator.y, world.excavator.z);
   sun.target.position.set(Math.round(c.x / 2) * 2, Math.round(c.y / 2) * 2, Math.round(c.z / 2) * 2);
   sun.position.copy(sun.target.position).addScaledVector(sunDir, 130);
   nature.focus.value = playing ? camera.position.distanceTo(cam.look) : 0; renderer.getDrawingBufferSize(nature.screen.value);
   renderer.shadowMap.needsUpdate = tick++ % 2 === 0;
-  renderer.render(scene, camera);
+  if (post) post.render(); else renderer.render(scene, camera);
 }
 
 for (let k = 0; k < 60; k++) for (const m of world.machines) m.step(1 / 60, IDLE);
 applyUpgrades(); drawFleet(); drawKeys();
 const saved = await loadGame();
-if (saved) restore(saved);
+if (saved) { restore(saved); drawKeys(); }
 const play = $('#play'), fresh = $('#fresh');
 play.disabled = false; play.textContent = saved ? 'Fortsett' : 'Start motoren';
 play.onclick = () => { document.body.classList.remove('intro'); playing = true; sound.start(); moveCamera(0, true); drawMap(); canvas.focus(); };
@@ -312,5 +346,5 @@ fresh.onclick = async () => {
   if (fresh.dataset.sure) { await clearGame(); location.reload(); } else { fresh.dataset.sure = 1; fresh.textContent = 'Slett alt og begynn på nytt?'; }
 };
 $('#touch').hidden = matchMedia('(any-pointer: fine)').matches;
-window.blaafjell = { world, progress, terrain, cam, camera, step, render, keys, mouse, select, moveCamera, scene, debris, nature, detail: () => detail, drawHud, drawMarks, renderer };   // for feilsøking i konsollen
+window.blaafjell = { world, progress, terrain, cam, camera, step, render, keys, mouse, select, moveCamera, scene, debris, nature, detail: () => detail, drawHud, drawMarks, renderer, post, sound, feel };   // for feilsøking i konsollen
 requestAnimationFrame(frame);
