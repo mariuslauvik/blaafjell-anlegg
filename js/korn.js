@@ -77,18 +77,17 @@ fn qmul(a: vec4f, b: vec4f) -> vec4f { return vec4f(a.w * b.xyz + b.w * a.xyz + 
   let q = idx(cellOf(p.xyz - vec3f(0, p.w, 0))); let c = min(atomicLoad(&cnt[q]), S); var a = vec3f(0); var n = 0.; for (var k = 0u; k < c; k++) { let j = slot[q * S + k]; if (j != i) { a += pos[j].xyz - prev[j].xyz; n += 1.; } } if (n > 0.) { m -= a / n; }
   let w = cross(vec3f(0, 1, 0), m) / p.w * .5; rot[i] = normalize(qmul(vec4f(w * .5, 1.), rot[i]));
 }
-// Jordflata: massen over hver rute og det høyeste kornet der. Der massen ligger tett, følger flata toppen, så kornene pakkes inn. Løse korn i lufta løfter den nesten ikke.
+// Jordflata: volumet av kornene over hver rute, jevnet litt ut. Løse korn i lufta løfter den nesten ikke.
 @compute @workgroup_size(64) fn splat(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x; if (i >= u.n || pos[i].w == 0.) { return; } let p = pos[i].xyz; let r = pos[i].w; let g = p.xz / SC - .5; let c = vec2i(round(g)); if (any(c < vec2i(2)) || any(c >= vec2i(SS - 2))) { return; }
   let q = p - u.bp.xyz; let front = dot(q, u.fw.xyz); let side = abs(dot(q, u.rt.xyz)) < u.bp.w && front > -.3 && front < .4 && q.y > -.05; var w: array<f32, 25>; var W = 0.;
   for (var b = -2; b <= 2; b++) { for (var a = -2; a <= 2; a++) { let e = vec2f(c + vec2i(a, b)) - g; var x = max(0., 1. - dot(e, e) / 6.5); x *= x; if (side && front + dot(e * SC, u.fw.xz) < -u.fw.w * .9) { x = 0.; } w[(b + 2) * 5 + a + 2] = x; W += x; } }
-  if (W < .8) { return; } let v = 6.98132 * r * r * r / (SC * SC) / W;
-  for (var b = -2; b <= 2; b++) { for (var a = -2; a <= 2; a++) { let x = w[(b + 2) * 5 + a + 2]; if (x <= 0.) { continue; } let k = (c.y + b) * SS + c.x + a; atomicAdd(&sv[k], u32(v * x * 1e6)); if (x > .25) { atomicMax(&st[k], u32(max(0., p.y + r * 1.15 * x) * 1e4)); } } }
+  if (W < .8) { return; } let v = 8.4 * r * r * r / (SC * SC) / W;
+  for (var b = -2; b <= 2; b++) { for (var a = -2; a <= 2; a++) { let x = w[(b + 2) * 5 + a + 2]; if (x <= 0.) { continue; } let k = (c.y + b) * SS + c.x + a; atomicAdd(&sv[k], u32(v * x * 1e6)); } }
 }
 @compute @workgroup_size(64) fn wrap(@builtin(global_invocation_id) id: vec3u) {
-  let k = i32(id.x); if (k >= SS * SS) { return; } let l = f32(atomicLoad(&sv[k])) * 1e-6; if (l < .002) { sa[k] = 0.; return; }
-  let x = (f32(k % SS) + .5) * SC; let z = (f32(k / SS) + .5) * SC; let t = f32(atomicLoad(&st[k])) * 1e-4 - ground(x, z); if (t <= 0.) { sa[k] = l; return; }
-  let tett = clamp((l / t - .35) / .25, 0., 1.); sa[k] = mix(min(l, t + .02), t, tett);
+  let k = i32(id.x); if (k >= SS * SS) { return; } let l = f32(atomicLoad(&sv[k])) * 1e-6; 
+  sa[k] = l;
 }
 fn at(k: i32, x: i32, y: i32) -> i32 { return clamp(k / SS + y, 0, SS - 1) * SS + clamp(k % SS + x, 0, SS - 1); }
 @compute @workgroup_size(64) fn blur1(@builtin(global_invocation_id) id: vec3u) { let k = i32(id.x); if (k >= SS * SS) { return; } sb[k] = sa[k] * .4 + (sa[at(k, -1, 0)] + sa[at(k, 1, 0)] + sa[at(k, 0, -1)] + sa[at(k, 0, 1)]) * .1 + (sa[at(k, -1, -1)] + sa[at(k, 1, -1)] + sa[at(k, -1, 1)] + sa[at(k, 1, 1)]) * .05; }
@@ -104,7 +103,7 @@ export class Korn {
   // size er hvor store kornene er i forhold til dem på en vanlig bulldoser. De største maskinene får litt grovere korn, ellers blir det for mange.
   constructor(dev, size = 1, max = 45000) {
     const C = .112 * size, src = code(C), ST = GPUBufferUsage, b = n => dev.createBuffer({ size: n, usage: ST.STORAGE | ST.COPY_DST | ST.COPY_SRC }), cells = src.NX * src.NX * src.NY;
-    Object.assign(this, { dev, size, max, n: 0, err: null, frame: 0, ops: [], sh: null }); dev.onuncapturederror = e => { this.err ??= e.error.message; console.error('Korn:', e.error.message); };
+    Object.assign(this, { dev, size, max, n: 0, err: null, frame: 0, late: 0, ops: [], sh: null }); dev.onuncapturederror = e => { this.err ??= e.error.message; console.error('Korn:', e.error.message); };
     this.ub = dev.createBuffer({ size: STRIDE * MAXSUB, usage: ST.UNIFORM | ST.COPY_DST });
     for (const k of ['pos', 'prev', 'vel', 'del', 'rot']) this[k] = b(max * 16); this.cnt = b(cells * 4); this.slot = b(cells * SLOTS * 4); this.gb = b(GN * GN * 4); this.ob = b(OPS * 48); for (const k of ['sv', 'st', 'sa', 'sb']) this[k] = b(SN * SN * 4);
     const mod = dev.createShaderModule({ code: src.wgsl }), V = GPUShaderStage.COMPUTE, lay = (n, dyn) => dev.createBindGroupLayout({ entries: Array.from({ length: n }, (_, i) => ({ binding: i, visibility: V, buffer: dyn && !i ? { type: 'uniform', hasDynamicOffset: true, minBindingSize: 96 } : { type: 'storage' } })) });
@@ -114,8 +113,8 @@ export class Korn {
       for (const e of names) this['p_' + e] = { pipe: dev.createComputePipeline({ layout: pl, compute: { module: mod, entryPoint: e } }), g0, g1 }; };
     mk(['shift', 'predict', 'solve', 'apply', 'finish'], [[0, 0, 'ub'], [0, 1, 'pos'], [0, 2, 'prev'], [0, 3, 'vel'], [0, 4, 'cnt'], [0, 5, 'slot'], [0, 6, 'del'], [0, 7, 'gb'], [0, 8, 'rot']]);
     mk(['edit'], [[0, 0, 'ub'], [0, 1, 'pos'], [0, 2, 'prev'], [0, 3, 'vel'], [0, 8, 'rot'], [1, 0, 'ob']]);
-    mk(['splat', 'wrap', 'blur1', 'blur2'], [[0, 0, 'ub'], [0, 1, 'pos'], [0, 7, 'gb'], [1, 1, 'sv'], [1, 2, 'st'], [1, 3, 'sa'], [1, 4, 'sb']]);
-    this.rb = max * 48 + SN * SN * 4; this.stage = Array.from({ length: 3 }, () => ({ buf: dev.createBuffer({ size: this.rb, usage: ST.MAP_READ | ST.COPY_DST }), busy: false }));
+    mk(['splat', 'wrap', 'blur1', 'blur2'], [[0, 0, 'ub'], [0, 1, 'pos'], [0, 7, 'gb'], [1, 1, 'sv'], [1, 3, 'sa'], [1, 4, 'sb']]);
+    this.rb = max * 48 + SN * SN * 4; this.stage = Array.from({ length: 5 }, () => ({ buf: dev.createBuffer({ size: this.rb, usage: ST.MAP_READ | ST.COPY_DST }), busy: false }));
   }
   op(i, x, y, z, r, q) { this.ops.push(i, x, y, z, r, q); }
   get room() { return OPS - this.ops.length / 6; }
@@ -136,10 +135,10 @@ export class Korn {
     if (w) for (let s = 0; s < sub; s++) { e.clearBuffer(this.cnt); const p = e.beginComputePass(); run(p, 'predict', s, w); for (let i = 0; i < ITER; i++) { run(p, 'solve', s, w); run(p, 'apply', s, w); } run(p, 'finish', s, w); p.end(); }
     const st = this.stage.find(x => !x.busy), n = this.n, F = ++this.frame;
     if (st) {
-      e.clearBuffer(this.sv); e.clearBuffer(this.st); const p = e.beginComputePass(), c = Math.ceil(SN * SN / 64); if (w) run(p, 'splat', sub - 1, w); run(p, 'wrap', 0, c); run(p, 'blur1', 0, c); run(p, 'blur2', 0, c); p.end();
+      e.clearBuffer(this.sv); const p = e.beginComputePass(), c = Math.ceil(SN * SN / 64); if (w) run(p, 'splat', sub - 1, w); run(p, 'wrap', 0, c); for (let i = 0; i < 2; i++) { run(p, 'blur1', 0, c); run(p, 'blur2', 0, c); } p.end();
       if (n) { e.copyBufferToBuffer(this.pos, 0, st.buf, 0, n * 16); e.copyBufferToBuffer(this.rot, 0, st.buf, this.max * 16, n * 16); e.copyBufferToBuffer(this.vel, 0, st.buf, this.max * 32, n * 16); } e.copyBufferToBuffer(this.sa, 0, st.buf, this.max * 48, SN * SN * 4);
     }
-    q.submit([e.finish()]);
+    q.submit([e.finish()]); this.late++; q.onSubmittedWorkDone().then(() => { this.late--; }, () => { this.late = 0; });
     if (st) { st.busy = true; st.buf.mapAsync(GPUMapMode.READ).then(() => { const m = this.max; done({ tag, frame: F, n, pos: new Float32Array(st.buf.getMappedRange(0, Math.max(16, n * 16))), rot: new Float32Array(st.buf.getMappedRange(m * 16, Math.max(16, n * 16))), vel: new Float32Array(st.buf.getMappedRange(m * 32, Math.max(16, n * 16))), surf: new Float32Array(st.buf.getMappedRange(m * 48, SN * SN * 4)) }); st.buf.unmap(); st.busy = false; }, () => {}); }
   }
 }

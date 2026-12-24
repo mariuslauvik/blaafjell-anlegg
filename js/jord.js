@@ -7,7 +7,7 @@ import * as gammel from './felt.js';
 import { FINE, SOIL, SOIL_GLSL, fineMaterial, winDepth } from './landscape.js';
 import { Korn, device, WIN, GN, SN } from './korn.js';
 
-const SUB = 6, CELL = BIG / SUB, FA = CELL * CELL, NV = 20, NF = NV * SUB, COUNT = NF * NF, TILE = 8, NG = N * SUB, KV = 6.98132, CLODS = 64;   // KV: volumet et korn med radius 1 står for, medregnet luft
+const SUB = 6, CELL = BIG / SUB, FA = CELL * CELL, NV = 20, NF = NV * SUB, COUNT = NF * NF, TILE = 8, NG = N * SUB, KV = 8.4, CLODS = 64;   // KV: volumet et korn med radius 1 står for, medregnet luft. Målt i hauger, slik at kornene når akkurat opp til flata
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const hash = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
 const vn = (x, y) => { const i = Math.floor(x), j = Math.floor(y); let a = x - i, b = y - j; a = a * a * (3 - 2 * a); b = b * b * (3 - 2 * b); return (hash(i, j) * (1 - a) + hash(i + 1, j) * a) * (1 - b) + (hash(i, j + 1) * (1 - a) + hash(i + 1, j + 1) * a) * b; };
@@ -38,7 +38,8 @@ const inst = n => { const a = s => new THREE.InstancedBufferAttribute(new Float3
 // lo sier hva en fin rute er: 0 urørt, 1–100 skåret bunn, 101–255 løs jord.
 const look = lo => lo === 0 ? 0 : lo <= 100 ? 1 : 1 + (lo - 100) / 155;
 class NyDetail extends gammel.Detail {
-  constructor(t, scene) { super(t, scene); this.clods = new Map(); this.turf = new Uint8Array(N * N); this.urgent = false; this.focus = null; }
+  constructor(t, scene) { super(t, scene); t.held = k => this.active[k] > 0;   // terrenget lar det fine terrenget ligge i ro
+    this.clods = new Map(); this.turf = new Uint8Array(N * N); this.urgent = false; this.focus = null; }
   clear() { const mine = [...this.fields].filter(f => f.reset); for (const f of mine) this.fields.delete(f); super.clear(); this.clods?.clear(); this.turf?.fill(0); for (const f of mine) { f.reset(); this.fields.add(f); } }
   addClod(k, o) { let a = this.clods.get(k); if (!a) this.clods.set(k, a = []); if (a.length < CLODS) a.push(o); else { const i = Math.random() * CLODS | 0; if (a[i].r < o.r) a[i] = o; } }
   save() {
@@ -54,6 +55,7 @@ class NyDetail extends gammel.Detail {
       f.commitAll(); f.dispose();
     }
     const c = o?.clods; if (c) for (let i = 0; i < c.length; i += 11) this.addClod(c[i], { x: c[i + 1], y: c[i + 2], z: c[i + 3], r: c[i + 4], q: [c[i + 5], c[i + 6], c[i + 7], c[i + 8]], s: c[i + 9], o: c[i + 10] });
+    this.urgent = true; this.update();      // hele det fine terrenget bygges med en gang, så det ikke er hull etter innlasting
   }
   // Gjør en urørt grovrute til fint terreng uten å endre den.
   fresh(k) {
@@ -77,7 +79,7 @@ class NyDetail extends gammel.Detail {
   update() {
     if (OWNER && !(OWNER.shown && OWNER.uB0 === OWNER.kx && OWNER.uB1 === OWNER.kz)) return;
     const ph = FINE.land.defines?.PHOTO; for (const m of FINE.all) if (ph && !m.defines.PHOTO) { m.defines = { ...m.defines, PHOTO: 1 }; m.needsUpdate = true; }
-    let n = this.urgent ? 12 : 1; this.urgent = false; for (const key of this.dirty) { this.dirty.delete(key); this.build(key); if (--n <= 0) break; }
+    let n = this.urgent ? 1e3 : 1; this.urgent = false; for (const key of this.dirty) { this.dirty.delete(key); this.build(key); if (--n <= 0) break; }
     if (this.maskDirty) { this.maskDirty = false; this.tex.needsUpdate = true; }
     const F = this.focus; if (F && this.frame++ % 10 === 0) for (const o of this.tiles.values()) { const u = o.userData, d = Math.hypot(u.cx - F.x, u.cz - F.z); u.near.visible = d < 22; u.far.visible = d >= 22 && d < 60; }
   }
@@ -119,7 +121,7 @@ class NyDetail extends gammel.Detail {
 const put = (A, i, c) => { A.iP.array.set([c.x, c.y, c.z, c.r], i * 4); A.iR.array.set(c.q, i * 4); A.iC.array[i * 2] = c.s; A.iC.array[i * 2 + 1] = c.o; };
 
 /* ---------- Der maskinen jobber ---------- */
-const POOL = new Map(); let OWNER = null;
+const K0 = t => performance.now() - t, POOL = new Map(); let OWNER = null;
 class KornField {
   constructor(t, scene, det) {
     const f = n => new Float32Array(n);
@@ -156,7 +158,7 @@ class KornField {
     if (keep) { det.res.set(k, r); det.lo.set(k, l8); } else { det.res.delete(k); det.lo.delete(k); for (let j = 0; j < SUB; j++) for (let i = 0; i < SUB; i++) det.setMask(kx * SUB + i, kz * SUB + j, 0); }
     if (mean > 1e-7) t.add(k, mean, hs > 0 ? os / hs : t.ore[k], hs > 0 ? gs / hs : t.gravel[k]); else if (mean < -1e-7) { const l = Math.min(t.loose[k], -mean); t.loose[k] -= l; t.soil[k] += mean + l; t.grass[k] = 0; t.touch(k); }
     if (turf > .5) det.turf[k] = 1; if (cover < 30) t.grass[k] = turf;
-    if (Math.abs(mean) > 1e-7) t.wake(k); if (Math.abs(mean) > 1e-7 || cover >= 30) det.hold(k, mean, this, cover >= 30);
+    if (Math.abs(mean) > 1e-7) t.wake(k); if (keep) det.hold(k, mean, this, cover >= 30);      // en rute som er så godt som urørt, går helt tilbake til det grove terrenget, med volumet sitt
     det.active[k] = -1 & 255; det.mark(k, keep ? 1 : 0); det.touchTile(k); det.urgent = true;
   }
   take(a, b) {
@@ -212,10 +214,11 @@ class KornField {
       D.v -= w; D.ore -= w * fo; D.gr -= w * fg;
     }
   }
-  // Legger v m³ ned i bakken på punktet, fordelt på de fire nærmeste rutene.
+  // Legger v m³ ned i bakken på punktet, fordelt like mykt som flata tegnes, så ingenting hopper når korn blir bakke.
   lay(x, z, v, ore, gr, to = this) {
-    const u = (x - this.ox) / CELL - .5, w = (z - this.oz) / CELL - .5, i = Math.floor(u), j = Math.floor(w); if (i < 0 || j < 0 || i >= NF - 1 || j >= NF - 1) { if (to === this) this.toTerrain(x, z, v, ore, gr); return; }
-    const a = u - i, b = w - j; for (const [q, s] of [[j * NF + i, (1 - a) * (1 - b)], [j * NF + i + 1, a * (1 - b)], [(j + 1) * NF + i, (1 - a) * b], [(j + 1) * NF + i + 1, a * b]]) { const d = v * s / FA, sum = to.h[q] + d; if (sum <= 0) continue; to.ore[q] = (to.ore[q] * to.h[q] + ore * d) / sum; to.gr[q] = (to.gr[q] * to.h[q] + gr * d) / sum; to.h[q] = sum; if (d > .002) to.lo[q] = 255; else if (!to.lo[q]) to.lo[q] = 130; }
+    const u = (x - this.ox) / CELL, w = (z - this.oz) / CELL, i = Math.floor(u), j = Math.floor(w); if (i < 1 || j < 1 || i >= NF - 1 || j >= NF - 1) { if (to === this) this.toTerrain(x, z, v, ore, gr); return; }
+    const a = u - i, b = w - j, A = [.5 * (1 - a) ** 2, .75 - (a - .5) ** 2, .5 * a * a], B = [.5 * (1 - b) ** 2, .75 - (b - .5) ** 2, .5 * b * b];
+    for (let e = 0; e < 9; e++) { const q = (j + (e / 3 | 0) - 1) * NF + i + e % 3 - 1, s = A[e % 3] * B[e / 3 | 0], d = v * s / FA, sum = to.h[q] + d; if (sum <= 0) continue; to.ore[q] = (to.ore[q] * to.h[q] + ore * d) / sum; to.gr[q] = (to.gr[q] * to.h[q] + gr * d) / sum; to.h[q] = sum; if (d > .002) to.lo[q] = 255; else if (!to.lo[q]) to.lo[q] = 130; }
   }
   settle(i, clod = true) {
     const x = this.px[i], y = this.py[i], z = this.pz[i], r = this.rr[i]; this.lay(x, z, KV * r * r * r, this.of[i], this.gf[i]); if (clod && this.vis[i]) { this.det.addClod(this.t.index(x, z), { x, y, z, r, q: Array.from(this.qq.subarray(i * 4, i * 4 + 4)), s: this.sd[i], o: this.kind(i) }); this.stillOld = true; }
@@ -239,14 +242,18 @@ class KornField {
     // Klumpene som ligger i bakken inne i vinduet.
     for (let b = 0; b < NV; b++) for (let a = 0; a < NV; a++) { const k = (T.kz + b) * N + T.kx + a; if (this.det.active[k] !== 2) continue; const c = this.det.clods.get(k); if (c) for (const q of c) if (n < this.k.max) put(A, n++, q); }
     this.stones.geometry.instanceCount = n; for (const k in A) { const x = A[k]; x.clearUpdateRanges(); x.addUpdateRange(0, n * x.itemSize); x.needsUpdate = true; }
-    this.fresh = true; this.ms += (performance.now() - t0 - this.ms) * .05;
+    this.fresh = true; this.seenF = (this.seenF ?? 0) + 1; this.lag = K0(m.tag.t); this.ms += (performance.now() - t0 - this.ms) * .05;
   }
   /* Ett bilde. b er skjæret, slik machines.js beskriver det. */
   step(dt, b) {
     this.cutNow = this.deep = 0; if (OWNER !== this) { if (!b.cut) { this.front = 0; return; } this.own(b.hw > 2.6 ? 1.4 : 1); }
-    const K = this.k, { h, c, g, lo, t } = this, lift = this.last ? b.y - this.last.wy : 0, still = this.last && Math.hypot(b.x - this.last.wx, b.z - this.last.wz) + Math.abs(lift) < .002; this.idle = still ? this.idle + dt : 0;
+    // Bildet av jorda kommer noen hundredels sekunder etter maskinen. Derfor regnes den for der skjæret er når bildet vises, og da ligger den inntil stålet.
+    { const p = this.real, V = this.vel ??= [0, 0, 0], q = [b.x, b.y, b.z]; if (p && Math.hypot(q[0] - p[0], q[2] - p[2]) < 1) for (let i = 0; i < 3; i++) V[i] += ((q[i] - p[i]) / Math.max(dt, .004) - V[i]) * .35; else V.fill(0); this.real = q; const L = this.ahead = (this.ahead ?? 0) + (Math.min(.08, (this.lag ?? 0) / 1000) - (this.ahead ?? 0)) * .05; b = { ...b, x: b.x + V[0] * L, y: b.y + V[1] * L, z: b.z + V[2] * L }; }
+    const K = this.k, lift = this.last ? b.y - this.last.wy : 0, still = this.last && Math.hypot(b.x - this.last.wx, b.z - this.last.wz) + Math.abs(lift) < .002; this.idle = still ? this.idle + dt : 0;
     if (!this.alive && !b.cut && this.idle > 1 && !this.fresh && !K.ops.length) return;
+    if (K.late >= 4) { this.owedT = Math.min(.05, (this.owedT ?? 0) + dt); return; } dt = Math.min(.05, dt + (this.owedT ?? 0)); this.owedT = 0;
     this.recentre(b); if (this.tick++ % 4 === 0) this.ground(); this.det.focus = { x: b.x, z: b.z };
+    const { h, c, g, lo, t } = this;      // hentes etter at vinduet er flyttet, for da er kartene byttet ut
     const ox = this.ox, oz = this.oz, D = (x, z) => (x - b.x) * b.nx + (z - b.z) * b.nz, L = (x, z) => (x - b.x) * b.rx + (z - b.z) * b.rz, full = Math.max(0, 1 - this.front / (b.cap * 2.5));
     // Korn som har lagt seg utenfor rekkevidden til skjæret, blir bakke igjen. Blir det trangt om plassen, går det fortere.
     if (this.fresh) {
@@ -273,7 +280,7 @@ class KornField {
     const now = { wx: b.x, wy: b.y, wz: b.z, x: b.x - ox, y: b.y - this.oy, z: b.z - oz, fx: b.nx, fz: b.nz, hw: b.hw, top: b.top, R: b.R, roll: b.left }, was = this.last && Math.hypot(this.last.wx - b.x, this.last.wz - b.z) < 1 ? { ...this.last, x: this.last.wx - ox, y: this.last.wy - this.oy, z: this.last.wz - oz } : now; this.last = now;
     const Bf = this.pools.pop() ?? new Float32Array(COUNT * 4), G = this.G ??= new Float32Array(COUNT);
     for (let i = 0; i < COUNT; i++) { const y = g[i] + c[i] + h[i]; G[i] = y - this.oy; Bf[i * 4] = y; Bf[i * 4 + 1] = look(lo[i]); Bf[i * 4 + 2] = this.ore[i]; Bf[i * 4 + 3] = this.gr[i]; }
-    let sent = false; const free = K.stage.some(s => !s.busy); K.step(Math.max(.004, Math.min(dt, .05)), was, now, G, { ox, oy: this.oy, oz, kx: this.kx, kz: this.kz, B: Bf, gen: this.gen }, m => this.arrive(m)); if (!free) this.pools.push(Bf);
+    let sent = false; const free = K.stage.some(s => !s.busy); K.step(Math.max(.004, Math.min(dt, .05)), was, now, G, { ox, oy: this.oy, oz, kx: this.kx, kz: this.kz, B: Bf, gen: this.gen, t: performance.now() }, m => this.arrive(m)); if (!free) this.pools.push(Bf);
     if (this.freed.length) { this.free.push(...this.freed); this.freed.length = 0; } while (K.n && !this.on1[K.n - 1]) K.n--;
     if (this.tick % 5 === 0) this.claim();
   }

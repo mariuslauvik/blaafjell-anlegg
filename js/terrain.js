@@ -135,6 +135,7 @@ export class Terrain {
     const p = Math.min(1, this.pack[i] + amount), d = p - this.pack[i];
     if (d <= 0) return;
     this.pack[i] = p;
+    if (this.held?.(i)) { this.touch(i); return; }        // fint terreng holder formen sin. Masse forsvinner aldri under beltene.
     if (this.loose[i] > .02) {
       // Løs masse skvises ut til sidene under vekten og blir liggende som en voll langs sporet. Ingenting forsvinner: volumet er det samme før og etter.
       const l = this.loose[i], out = l * .3 * d; this.loose[i] = l - out;
@@ -156,7 +157,7 @@ export class Terrain {
       this.queued[i] = 0;
       if (this.locked(i)) continue;
       const h = this.heightAt(i), firm = this.loose[i] < .01;
-      const tan = firm ? (this.soil[i] < this.rock[i] ? 5 : 1.9) : .68 + .5 * this.pack[i];
+      const tan = firm ? (this.soil[i] < this.rock[i] ? 5 : 1.9) : (.68 + .5 * this.pack[i]) * (this.held?.(i) ? 1.7 : 1);
       let best = 0, to = -1;
       for (const n of NEAR) {
         const j = i + n.off, over = (h - this.heightAt(j)) - tan * n.dist;
