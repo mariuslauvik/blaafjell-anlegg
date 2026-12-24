@@ -298,11 +298,11 @@ const feel = {
     this.of = m; this.vel.copy(v);
     const hyd = m === e ? tmp.copy(e.tipVel).sub(v).length() / 5 : m === t ? Math.abs(t.tilt - this.tilt) / dt / .7 : m === d ? Math.abs(d.blade - this.blade) / dt / .8 + Math.abs(d.bladeA - this.bladeA) / dt / .5 : 0;
     this.hyd += (clamp(hyd, 0, 1) - this.hyd) * (1 - Math.exp(-dt * 10)); this.tilt = t.tilt; this.blade = d.blade; this.bladeA = d.bladeA;
-    const rumble = (m.work > .001 ? .5 : 0) + (m === d && d.pushed > 0 ? .5 : 0) + m.effort * .12;
+    const rumble = (m.work > .001 ? .5 : 0) + (m === d && d.pushing ? .5 : 0) + m.effort * .12;
     this.rumble += (rumble - this.rumble) * (1 - Math.exp(-dt * 6));
     this.trauma = Math.max(0, this.trauma - dt * 1.6);
     sound.update(dt, { silent: m === person, key: m.key, effort: m.effort, speed: m.speed, top: m.vtop ?? 3.4, tracked: !!m.rollTracks, hyd: this.hyd, slip: clamp(m.slip, 0, 1),
-      work: m.work > .001 || (m === d && d.pushed > 0) || (t.tilt > .5 && t.bed.volume > .2), reverse: m.speed < -.25 && m.effort > .2 });
+      work: m.work > .001 || (m === d && d.pushing) || (t.tilt > .5 && t.bed.volume > .2), reverse: m.speed < -.25 && m.effort > .2 });
   },
   // Legges på kameraet etter at det har funnet plassen sin, så selve kamerabanen ikke forstyrres.
   shake() {

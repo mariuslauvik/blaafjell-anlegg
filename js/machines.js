@@ -731,7 +731,7 @@ export class Dozer extends Machine {
     const t = this.w.t, mix = newMix(), hw = this.bladeW / 2, e = this.point(0, this.blade, this.bz, new THREE.Vector3());
     const left = this.body.dir(C.set(1, 0, 0), C).y, ahead = this.fwd.y; let deep = 0;
     // Massen som skyves, ligger i et fint felt foran stålet, ikke i terrenget. Der holder skjæret den igjen, og den renner bare ut forbi endene.
-    const f = this.field ??= new BladeField(t, this.w.scene, .5625), full = f.front > this.cap * 1.6;   // overfylt skjær kutter ikke mer fast grunn
+    const f = this.field ??= new BladeField(t, this.w.scene, .5625), full = f.front > this.cap * 2.5;   // overfylt skjær kutter ikke mer fast grunn
     // Vinklet skjær: positiv vinkel har venstre ende bakerst, og massen glir da mot venstre og ut forbi enden.
     const skew = Math.tan(this.bladeA), reach = Math.cos(this.bladeA);
     if (cutting) t.each(e.x, e.z, hw + 1, (i, d, x, z) => {
@@ -748,7 +748,8 @@ export class Dozer extends Machine {
       f.spread(mix, blade);
     }
     f.step(dt, blade); if ((this.odd = !this.odd)) f.draw();
-    this.pushed = f.front; if (f.front > .02 || deep > 0) this.bladeF = Math.min(1.2e5 * (this.heavy ?? 1), f.front * 2.4e4 + deep * 2e5);
+    this.pushed = f.front; this.pushing = f.front > .05 && this.speed > .15;   // pushing: skjæret arbeider akkurat nå, til lyd og risting
+    if (f.front > .02 || deep > 0) this.bladeF = Math.min(9e4 * (this.heavy ?? 1), f.front * 5e3 + deep * 8e4);   // rundt 9 kN per kubikkmeter løs masse som skyves
   }
   // Massen foran skjæret holder igjen.
   forces(h) {

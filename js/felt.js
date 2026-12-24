@@ -11,7 +11,7 @@ const hash = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
 
 export class BladeField {
   constructor(terrain, scene, area) {
-    Object.assign(this, { t: terrain, area, h: new Float32Array(COUNT), ore: new Float32Array(COUNT), gr: new Float32Array(COUNT), g: new Float32Array(COUNT), ox: 1e9, oz: 1e9, tick: 0, dirty: false, awake: false, total: 0, front: 0,
+    Object.assign(this, { t: terrain, area, h: new Float32Array(COUNT), ore: new Float32Array(COUNT), gr: new Float32Array(COUNT), g: new Float32Array(COUNT), mv: new Float32Array(COUNT), ox: 1e9, oz: 1e9, tick: 0, dirty: false, awake: false, total: 0, front: 0,
       // Steinene er egne biter som følger massen: de skyves, velter over toppen og raser ned sidene.
       px: new Float32Array(SHARDS), pz: new Float32Array(SHARDS), pa: new Float32Array(SHARDS), pt: new Float32Array(SHARDS), live: new Uint8Array(SHARDS), pool: new Int32Array(512), pooled: 0 });
     const geo = new THREE.PlaneGeometry(1, 1, NF, NF).rotateX(-Math.PI / 2), p = geo.attributes.position, uv = geo.attributes.uv;
@@ -46,13 +46,13 @@ export class BladeField {
       if (this.h[i] <= 0) continue; const a = i % NF - sx, b = (i / NF | 0) - sz;
       if (a < 0 || b < 0 || a >= NF || b >= NF) this.commit(i); else { const k = b * NF + a; h[k] = this.h[i]; o[k] = this.ore[i]; g[k] = this.gr[i]; }
     }
-    this.h = h; this.ore = o; this.gr = g; this.ox = ox; this.oz = oz; this.ground(); this.dirty = true;
+    this.h = h; this.ore = o; this.gr = g; this.mv.fill(0); this.ox = ox; this.oz = oz; this.ground(); this.dirty = true;
   }
   ground() { const t = this.t, g = this.g; for (let j = 0, k = 0; j < NF; j++) for (let i = 0; i < NF; i++, k++) g[k] = t.sample(this.ox + (i + .5) * CELL, this.oz + (j + .5) * CELL); }
   // Legger massen skjæret nettopp har kuttet, jevnt langs stålet, rett foran det.
   spread(mix, b) {
     const n = Math.max(4, Math.round(b.hw * 2 / CELL)), ore = mix.ore / mix.v, gr = mix.gravel / mix.v, dh = mix.v / n / FA;
-    for (let k = 0; k < n; k++) { const l = (k + .5) / n * 2 * b.hw - b.hw, i = this.cell(b.x + b.rx * l + b.nx * .12, b.z + b.rz * l + b.nz * .12); if (i < 0) this.toTerrain(b.x + b.rx * l, b.z + b.rz * l, mix.v / n, ore, gr); else this.put(i, dh, ore, gr); }
+    for (let k = 0; k < n; k++) { const l = (k + .5) / n * 2 * b.hw - b.hw, i = this.cell(b.x + b.rx * l + b.nx * .06, b.z + b.rz * l + b.nz * .06); if (i < 0) this.toTerrain(b.x + b.rx * l, b.z + b.rz * l, mix.v / n, ore, gr); else this.put(i, dh, ore, gr); }
     mix.v = mix.ore = mix.gravel = 0; this.awake = this.dirty = true;
   }
   // Ett steg. b er skjæret: midten av eggen (x, y, z), normalen framover (nx, nz), retningen mot venstre (rx, rz), halv bredde hw, høyde top, og left som er hvor mye eggen stiger per meter mot venstre.
@@ -62,14 +62,15 @@ export class BladeField {
     if (!this.awake && !moved) return;
     if (this.total <= 0 && !this.awake) return;
     if (this.tick++ % 4 === 0) this.ground();
-    const { h, g, ore, gr } = this, far = this.tick % 15 === 0; let any = false, total = 0, front = 0;
+    // mv husker hvor massen nettopp har flyttet seg, og falmer av seg selv.
+    const { h, g, ore, gr, mv } = this, far = this.tick % 15 === 0; for (let i = 0; i < COUNT; i++) mv[i] *= .9; let any = false, total = 0, front = 0;
     const D = (x, z) => (x - b.x) * b.nx + (z - b.z) * b.nz, L = (x, z) => (x - b.x) * b.rx + (z - b.z) * b.rz;
     // Skjæret feier: alt som ligger der stålet er, og er høyere enn eggen, flyttes til rett foran stålet.
     for (let i = 0; i < COUNT; i++) {
       if (h[i] < 1e-5) continue; const x = this.ox + (i % NF + .5) * CELL, z = this.oz + ((i / NF | 0) + .5) * CELL, d = D(x, z), l = L(x, z);
-      if (Math.abs(l) <= b.hw && d < .05 && d > -.8) {
+      if (Math.abs(l) <= b.hw && d < 0 && d > -.8) {
         const edge = Math.max(b.y + l * b.left, g[i]), over = Math.min(h[i], g[i] + h[i] - edge);
-        if (over > 1e-5) { const fwd = .14 + .4 * hash(i + this.tick, d) - d, j = this.cell(x + b.nx * fwd, z + b.nz * fwd); h[i] -= over; if (j < 0) this.toTerrain(x, z, over * FA, ore[i], gr[i]); else this.put(j, over, ore[i], gr[i]); any = true; }
+        if (over > 1e-5) { const fwd = .06 + .4 * b.act * hash(i + this.tick, d) - d, j = this.cell(x + b.nx * fwd, z + b.nz * fwd); h[i] -= over; if (j >= 0) this.mv[j] = 1; if (j < 0) this.toTerrain(x, z, over * FA, ore[i], gr[i]); else this.put(j, over, ore[i], gr[i]); any = true; }
       }
       if (far && h[i] > 0 && (d > 5.5 || d < -1.6 || Math.abs(l) > b.hw + 2.4)) { this.commit(i); any = true; }   // langt fra skjæret: massen er lagt igjen og blir terreng
     }
@@ -92,7 +93,7 @@ export class BladeField {
       }
       if (to < 0) continue;
       const dh = Math.min(hi, (best - lim) * .45 + 1e-5), jx = ix + dx, jz = iz + dz; h[i] = hi - dh; any = true;
-      if (jx < 0 || jz < 0 || jx >= NF || jz >= NF) this.toTerrain(x + dx * CELL, z + dz * CELL, dh * FA, ore[i], gr[i]); else this.put(jz * NF + jx, dh, ore[i], gr[i]);
+      if (jx < 0 || jz < 0 || jx >= NF || jz >= NF) this.toTerrain(x + dx * CELL, z + dz * CELL, dh * FA, ore[i], gr[i]); else { this.put(jz * NF + jx, dh, ore[i], gr[i]); if (dh > 2e-4) mv[i] = mv[jz * NF + jx] = 1; }
     }
     for (let i = 0; i < COUNT; i++) { if (h[i] <= 0) continue; total += h[i]; const x = this.ox + (i % NF + .5) * CELL, z = this.oz + ((i / NF | 0) + .5) * CELL, d = D(x, z); if (d >= -.1 && d < 2.2 && Math.abs(L(x, z)) <= b.hw + .4) front += h[i]; }
     this.total = total * FA; this.front = front * FA; this.awake = any; if (any || moved) this.dirty = true;
@@ -106,20 +107,21 @@ export class BladeField {
     let alive = 0;
     for (let k = 0; k < SHARDS; k++) {
       let i = live[k] ? this.cell(px[k], pz[k]) : -1;
-      if (i < 0 || h[i] < .012 || (pt[k] -= dt) < 0) {
+      if (i < 0 || h[i] < .012 || (this.mv[i] > .2 && (pt[k] -= dt) < 0)) {
         // ny plass: en tilfeldig rute med masse, oftest nær skjæret der det skjer mest
         const c = this.pool[(hash(k, this.tick) * pooled) | 0]; if (h[c] < .012) { live[k] = 0; continue; }
         px[k] = this.ox + (c % NF + hash(k, 1 + this.tick)) * CELL; pz[k] = this.oz + ((c / NF | 0) + hash(k + 3, this.tick)) * CELL; pt[k] = 4 + hash(k, 9) * 10; live[k] = 1; i = c;
       }
       alive++;
       const d = D(px[k], pz[k]), l = L(px[k], pz[k]);
-      if (Math.abs(l) <= b.hw && d < .12 && d > -.8) { const f = .12 + .45 * hash(k, this.tick) - d; px[k] += b.nx * f; pz[k] += b.nz * f; pa[k] += 2 + hash(k, 5) * 3; continue; }   // skjøvet av stålet: velter fram over haugen
+      if (Math.abs(l) <= b.hw && d < 0 && d > -.8) { const f = .05 + .45 * b.act * hash(k, this.tick) - d; px[k] += b.nx * f; pz[k] += b.nz * f; pa[k] += 2 + hash(k, 5) * 3; continue; }   // skjøvet av stålet: velter fram over haugen
       // nedover skråninga, fortere jo brattere, og urolig der massen er i bevegelse
       const ix = i % NF, iz = i / NF | 0, s0 = g[i] + h[i];
       const gx = (ix + 1 < NF ? g[i + 1] + h[i + 1] : s0) - (ix > 0 ? g[i - 1] + h[i - 1] : s0), gz = (iz + 1 < NF ? g[i + NF] + h[i + NF] : s0) - (iz > 0 ? g[i - NF] + h[i - NF] : s0);
       const slope = Math.hypot(gx, gz) / (2 * CELL), stir = d > -.3 && d < 2.4 && Math.abs(l) < b.hw + 1.4 ? b.act : 0;
-      if (slope > .45 || stir > .05) {
-        const v = Math.max(0, slope - .45) * 1.6 + stir * .5, inv = 1 / (Math.hypot(gx, gz) || 1), jx = (hash(k, this.tick * 3) - .5) * stir * .6, jz = (hash(k + 7, this.tick * 3) - .5) * stir * .6;
+      // Steinene ruller bare der massen under dem faktisk flytter seg. Ligger haugen i ro, ligger de også i ro.
+      if (this.mv[i] > .2 || stir > .05) {
+        const v = this.mv[i] > .2 ? Math.max(0, slope - .45) * 1.6 : 0, inv = 1 / (Math.hypot(gx, gz) || 1), jx = (hash(k, this.tick * 3) - .5) * stir * .6, jz = (hash(k + 7, this.tick * 3) - .5) * stir * .6;
         px[k] += (-gx * inv * v + b.nx * stir * b.speed * .55 + jx) * dt; pz[k] += (-gz * inv * v + b.nz * stir * b.speed * .55 + jz) * dt; pa[k] += (v + stir) * dt * 6;
       }
     }
