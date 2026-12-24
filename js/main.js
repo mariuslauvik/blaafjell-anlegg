@@ -179,6 +179,7 @@ function onFoot() {
   cam.dist = 7; cam.cab = false; cam.touched = 9; drawFleet(); drawKeys(); world.say('Til fots. Enter setter deg inn i nærmeste maskin.');
 }
 addEventListener('keydown', e => {
+  if (e.ctrlKey && ['KeyS', 'KeyA', 'KeyD', 'KeyE', 'KeyQ'].includes(e.code)) e.preventDefault();   // Ctrl senker gravearmen, så nettleserens snarveier med kjøretastene stoppes
   if (document.body.classList.contains('intro') || e.metaKey || e.ctrlKey) return;
   if (e.code === 'Escape') { if (e.repeat) return; if (!$('#shop').hidden || !$('#jobs').hidden || !$('#dealer').hidden) { toggleShop(false); toggleJobs(false); toggleDealer(false); } else togglePause(); return; }
   if (paused) return;
@@ -244,7 +245,7 @@ function readPad() {
 }
 function readInput() {
   const k = { active: true, dig: mouse.left, dump: down('Space'), aim: mouse.seen ? findAim() : null,
-    thr: down('KeyW') - down('KeyS'), steer: down('KeyA') - down('KeyD'), lift: down('KeyE') - down('KeyQ'), angle: down('KeyZ') - down('KeyC') };
+    thr: down('KeyW') - down('KeyS'), steer: down('KeyA') - down('KeyD'), lift: clamp(down('KeyE') - down('KeyQ') + (active.key === 'excavator' ? (down('ShiftLeft') || down('ShiftRight')) - (down('ControlLeft') || down('ControlRight')) : 0), -1, 1), angle: down('KeyZ') - down('KeyC') };
   const g = readPad(); if (!g) return k;
   const B = i => g.b[i] ?? 0;
   k.thr = clamp(k.thr + (B(7) || B(6) ? B(7) - B(6) : -g.ly), -1, 1); k.steer = clamp(k.steer - g.lx, -1, 1);
@@ -352,7 +353,7 @@ function drawFleet() {
 $('#fleet').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { select(+b.dataset.i); canvas.focus(); } });
 const HELP = {
   person: [['W A S D', 'gå'], ['Shift', 'løp'], ['Enter', 'sett deg inn'], ['K', 'legg dynamitt'], ['L', 'spreng']],
-  excavator: [['W A S D', 'kjør'], ['Mus', 'sikt'], ['Venstre museknapp', 'hold for å grave og holde lasten, slipp for å tømme']],
+  excavator: [['W A S D', 'kjør'], ['Mus', 'sikt'], ['Venstre museknapp', 'hold for å grave og holde lasten, slipp for å tømme'], ['Shift', 'løft armen'], ['Ctrl', 'senk armen']],
   truck: [['W A S D', 'kjør'], ['Mellomrom', 'tipp'], ['F', 'fyll grus ved lageret']],
   dozer: [['W A S D', 'kjør'], ['Q E', 'skjær ned og opp'], ['Z C', 'vinkle skjæret'], ['G', 'autonivå']],
   roller: [['W A S D', 'kjør og pakk veien']],

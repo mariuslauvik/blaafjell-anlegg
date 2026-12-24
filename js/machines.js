@@ -474,14 +474,21 @@ export class Excavator extends Machine {
     if (!inp.dig) this.held = false;
     this.digging = !!(inp.active && inp.dig && !full && !over && !this.held);
     // Ett grav er en bue: ned i bakken, inn mot maskinen og opp igjen. Det tar snaue tre sekunder.
-    const ph = this.phase + dt / 2.8 * this.hyd;
+    const ph = this.phase + dt / 3.6 * this.hyd;
     if (this.digging && ph >= 1 && this.load.v > this.cap * .6) { this.held = true; this.digging = false; }
     this.phase = this.digging ? ph % 1 : 0;
-    const reach = clamp(d - (this.digging ? (this.phase - .25) * 2.2 * K : 0), 3.6 * K, 9.4 * K);
+    // Draget går i fire deler, slik en fører gjør det: skuffa åpnes helt mens armen strekkes ut, senkes ned i jorda, dras inn mens den lukkes, og løftes.
+    const P = this.phase, st = (a, b) => { const x = clamp((P - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+    const sOut = st(0, .22), sDown = st(.2, .42), sPull = st(.4, .78), sUp = st(.76, 1);
+    const reach = clamp(d + (this.digging ? (.8 * sOut - 2.2 * sPull) * K : 0), 3.6 * K, 9.4 * K);
     gx = this.x + dx / d * reach; gz = this.z + dz / d * reach;
     if (inp.active && !this.digging) this.rest = this.local(gx, gz);
     const ground = t.sample(gx, gz);
-    const gy = this.digging ? ground - .1 - .75 * K * Math.sin(Math.PI * this.phase) : Math.max(ground + 1.7 * K, over ? truck.rimY + 1.5 * K : -99);
+    // Shift løfter armen og Ctrl senker den (E og Q gjør det samme). Høyden måles fra bakken maskinen står på, og skuffa holder seg klar av terrenget.
+    this.hRel = clamp((this.hRel ?? 1.7 * K) + (inp.active ? inp.lift ?? 0 : 0) * 2 * this.hyd * dt, -4 * K, 6 * K);
+    const carry = Math.max(this.y + this.hRel, ground + .3, over ? truck.rimY + 1.5 * K : -99);
+    const gy = this.digging ? lerp(lerp(Math.min(carry, ground + 1.2 * K), ground - .7 * K, sDown) + .25 * K * sPull, carry, sUp) : carry;
+    this.attDig = lerp(lerp(lerp(-1.15, .95, sOut), .5, sDown), -1.1, sPull);
     // Skuffa flyttes slik hydraulikken gjør det: overvogna svinger, armen går ut og inn, og skuffa går opp og ned, hver med sin fart.
     // Farten bygger seg opp og bremses ned, så armen ikke rykker. Større maskiner svinger saktere.
     const k = 1 - Math.exp(-dt * 7), ease = 1 - Math.exp(-dt * 5), slow = Math.max(1, K) ** .5;
@@ -496,7 +503,7 @@ export class Excavator extends Machine {
     this.work = 0;
     if (this.digging) {
       // Skuffa fylles mens den dras gjennom massen: en full skuffe tar omtrent ett drag på halvannet sekund, ikke et øyeblikk.
-      const before = this.load.v, budget = this.cap * dt / 2.4 * this.hyd;
+      const before = this.load.v, budget = P > .3 && P < .82 ? this.cap * dt / 1.25 * this.hyd : 0;   // skuffa tar masse mens den er nede og dras inn
       t.each(this.tip.x, this.tip.z, .35 + .6 * K + this.cap * .1, (i, dist) => {
         const room = Math.min(this.cap - this.load.v, budget - (this.load.v - before)); if (room <= 0) return;
         const cut = t.heightAt(i) - this.tip.y - dist * .25;
@@ -526,7 +533,7 @@ export class Excavator extends Machine {
     const a = base + Math.acos(clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1));
     const b = Math.atan2(Math.sin(base) * d - L1 * Math.sin(a), Math.cos(base) * d - L1 * Math.cos(a));
     this.boom.rotation.x = -a; this.stick.rotation.x = -(b - a);
-    const att = this.digging ? .3 - this.phase * 1.1 : lerp(-1.15, 1.15, this.open);
+    const att = this.digging ? this.attDig ?? .3 - this.phase * 1.1 : lerp(-1.15, 1.15, this.open);
     this.att = lerp(this.att ?? att, att, 1 - Math.exp(-dt * 5));
     this.bucket.rotation.x = b - this.att;
     this.fill.show(this.load, this.cap);
