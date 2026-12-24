@@ -619,10 +619,20 @@ function restore(o) {
   // Maskinene fra lagringen erstatter startmaskinene. Satt spilleren i en som ble byttet ut, settes han i den første igjen i stedet for å stå til fots.
   const seated = active !== person; syncFleet(); applyUpgrades();
   if (seated && active === person) { person.root.visible = false; active = world.machines[0]; cam.dist = 19; cam.touched = 9; }
-  terrain.load(o.terrain); nature.load(o.nature); land.update((i, h) => nature.cellChanged(i, h)); nature.drawCrystals();
+  // ?nyttkart i adressen, bare på egen maskin: bakken, trærne og byggeplassene blir som nye, og maskinene settes tilbake på plassene sine.
+  // Penger, nivå, oppgraderinger og maskinpark beholdes.
+  const newMap = ['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('nyttkart');
+  const home = new Map(world.machines.map(m => [m, [m.x, m.z, m.yaw]]));
+  if (newMap) { for (const st of progress.sites) Object.assign(st, { stage: 0, gravel: 0, ore: 0, t: 0, tier: 0 }); progress.project = -1; progress.plotDone = false; }
+  else { terrain.load(o.terrain); nature.load(o.nature); }
+  land.update((i, h) => nature.cellChanged(i, h)); nature.drawCrystals();
   // Hver maskin finner tilstanden sin på nummeret. Eldre lagringer har bare typen, og de aller eldste bare rekkefølgen.
   const taken = new Set();
   o.machines.forEach((s, i) => { const m = world.machines.find(x => s.uid != null && x.uid === s.uid) ?? world.machines.find(x => x.key === s.key && !taken.has(x)) ?? (s.key ? null : world.machines[i]); if (m) { taken.add(m); m.restore(s); } });
+  if (newMap) {
+    for (const [m, at] of home) if (world.machines.includes(m)) { m.place(...at); if (m.masse) m.fillLoad({ v: 0 }); else if (m.bed) debris.fillBed(m.bed, { v: 0, ore: 0, gravel: 0 }); m.load.v = m.load.ore = m.load.gravel = 0; }
+    history.replaceState(null, '', location.pathname); progress.news.push('Kartet er satt tilbake til start. Penger, nivå og maskiner er beholdt.'); dirtySave = true; store();
+  }
 }
 // Massen som ligger foran et skjær, skrives tilbake til terrenget før spillet lagres ved avslutning, så den er med i lagringen.
 const flush = () => { for (const m of world.machines) m.field?.commitAll(); dirtySave = true; return store(); };
