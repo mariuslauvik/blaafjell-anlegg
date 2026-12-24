@@ -5,8 +5,9 @@
 import * as THREE from 'three';
 import { N, CELL as BIG, HALF } from './world.js';
 import { soilTexture } from './masse.js';
+import { MASK } from './landscape.js';
 
-const SUB = 6, CELL = BIG / SUB, FA = CELL * CELL, NV = 20, NF = NV * SUB, COUNT = NF * NF, TAN = Math.tan(36 * Math.PI / 180) * CELL, SHARDS = 4200, TILE = 8;
+const SUB = 6, CELL = BIG / SUB, FA = CELL * CELL, NV = 20, NF = NV * SUB, COUNT = NF * NF, TAN = Math.tan(36 * Math.PI / 180) * CELL, SHARDS = 4200, TILE = 8, NG = N * SUB;
 const M = new THREE.Matrix4(), V = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), E = new THREE.Euler(), C = new THREE.Color();
 const hash = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
 // Normalene regnes rett fra høydene til naboene i rutenettet. Det er mye raskere enn å gå gjennom alle trekantene.
@@ -19,6 +20,15 @@ function normals(geo, row, i0, i1, j0, j1) {
   }
   nrm.needsUpdate = true;
 }
+// Klumpene: kantete biter som ligger på løs masse. Samme form og farge i arbeidsfeltet og i flisene som blir liggende.
+let SHARD = null, SHARDMAT = null;
+function shardGeo() {
+  if (SHARD) return SHARD;
+  SHARD = new THREE.IcosahedronGeometry(1, 0); const sp = SHARD.attributes.position;
+  for (let i = 0; i < sp.count; i++) { const k = .7 + .6 * Math.abs(Math.sin(sp.getX(i) * 12.9 + sp.getY(i) * 78.2 + sp.getZ(i) * 37.7)); sp.setXYZ(i, sp.getX(i) * k, sp.getY(i) * k * .55, sp.getZ(i) * k); }
+  SHARD.computeVertexNormals(); SHARDMAT = new THREE.MeshStandardMaterial({ roughness: 1 }); return SHARD;
+}
+const TILE_SHARDS = 1800;
 let MAT = null;
 const material = () => { if (!MAT) { const tex = soilTexture(); MAT = new THREE.MeshStandardMaterial({ vertexColors: true, map: tex, bumpMap: tex, bumpScale: 2.4, roughness: 1 }); } return MAT; };
 // Fargen på jorda: lys og grov der massen er løs, mørkere og jevn der den er høvlet eller pakket. Malm er blå, grus grå.
@@ -27,26 +37,27 @@ const shade = (out, k, lo, ore, gr, v) => { const d = Math.max(0, 1 - ore - gr),
 // Den fine detaljen som ligger igjen etter arbeid, for hele kartet. Lagret per grovrute, og tegnet i fliser på 8 × 8 grovruter.
 export class Detail {
   constructor(terrain, scene) {
-    Object.assign(this, { t: terrain, scene, res: new Map(), lo: new Map(), active: new Uint8Array(N * N), tiles: new Map(), dirty: new Set() });
-    terrain.sunk = new Uint8Array(N * N);
+    Object.assign(this, { t: terrain, scene, res: new Map(), lo: new Map(), active: new Uint8Array(N * N), tiles: new Map(), dirty: new Set(), mask: new Uint8Array(NG * NG), maskDirty: false, frame: 0 });
+    // Kartet over hvilke fine ruter som er rørt. Bare de tegnes fint, og akkurat der tegnes ikke det grove terrenget. Gresset rundt står urørt.
+    const tex = this.tex = new THREE.DataTexture(this.mask, NG, NG, THREE.RedFormat, THREE.UnsignedByteType); tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.needsUpdate = true;
+    MASK.tMask.value = tex; MASK.uMask.value.set(HALF + BIG / 2, 1 / (N * BIG));
   }
+  setMask(gx, gz, v) { if (gx < 0 || gz < 0 || gx >= NG || gz >= NG) return; const k = gz * NG + gx; if (this.mask[k] !== v) { this.mask[k] = v; this.maskDirty = true; } }
   // Grovruta k er dekket av fint terreng (1: lagret detalj, 2: i et arbeidsfelt). Terrenget under senkes ut av syne når alle naboene også er dekket.
   mark(k, v) {
     if (this.active[k] === v) return;
-    this.active[k] = v; const t = this.t, x = k % N, z = (k - x) / N;
-    for (let b = Math.max(0, z - 1); b <= Math.min(N - 1, z + 1); b++) for (let a = Math.max(0, x - 1); a <= Math.min(N - 1, x + 1); a++) {
-      const j = b * N + a; let all = this.active[j] > 0;
-      for (let d = Math.max(0, b - 1); all && d <= Math.min(N - 1, b + 1); d++) for (let c = Math.max(0, a - 1); c <= Math.min(N - 1, a + 1); c++) if (!this.active[d * N + c]) { all = false; break; }
-      if (t.sunk[j] !== +all) { t.sunk[j] = +all; t.touch(j); }
-    }
-    this.touchTile(k);
+    this.active[k] = v; this.touchTile(k);
   }
   touchTile(k) { const x = k % N, z = (k - x) / N; for (const dx of [-1, 0, 1]) for (const dz of [-1, 0, 1]) this.dirty.add((Math.floor((z + dz) / TILE)) * 1000 + Math.floor((x + dx) / TILE)); }
   // Høyden i en fin rute i hele kartets fine rutenett, målt som avvik fra det grove terrenget. Null der ingenting er lagret.
   fine(gx, gz) { const kx = Math.floor(gx / SUB), kz = Math.floor(gz / SUB); if (kx < 0 || kz < 0 || kx >= N || kz >= N) return 0; const r = this.res.get(kz * N + kx); return r ? r[(gz - kz * SUB) * SUB + gx - kx * SUB] : 0; }
+  on(gx, gz) { return gx >= 0 && gz >= 0 && gx < NG && gz < NG && this.mask[gz * NG + gx] > 0; }
   loose(gx, gz) { const kx = Math.floor(gx / SUB), kz = Math.floor(gz / SUB), r = this.lo.get(kz * N + kx); return r ? r[(gz - kz * SUB) * SUB + gx - kx * SUB] / 255 : 0; }
   // Bygger flisene som er endret, noen få per bilde.
-  update() { for (const key of this.dirty) { this.dirty.delete(key); this.build(key); break; } }
+  update() {
+    for (const key of this.dirty) { this.dirty.delete(key); this.build(key); break; }
+    if (this.maskDirty && this.frame++ % 6 === 0) { this.maskDirty = false; this.tex.needsUpdate = true; }
+  }
   build(key) {
     const tx = key % 1000, tz = (key - tx) / 1000, t = this.t, W = TILE * SUB, row = W + 1; let o = this.tiles.get(key), any = false;
     for (let b = 0; b < TILE && !any; b++) for (let a = 0; a < TILE; a++) { const x = tx * TILE + a, z = tz * TILE + b; if (x < N && z < N && this.active[z * N + x] === 1) { any = true; break; } }
@@ -55,20 +66,36 @@ export class Detail {
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(row * row * 3), 3)); geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(row * row * 3), 3));
       geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(row * row * 2), 2)); geo.setIndex(new THREE.BufferAttribute(new Uint32Array(W * W * 6), 1));
       o = new THREE.Mesh(geo, material()); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; this.scene.add(o); this.tiles.set(key, o);
+      const st = o.userData.stones = new THREE.InstancedMesh(shardGeo(), SHARDMAT, TILE_SHARDS); st.castShadow = st.receiveShadow = true; st.frustumCulled = false; st.count = 0; o.add(st);
     }
     // Fliskanten ligger en halv grovrute før første punkt, siden hver grovrute er området rundt sitt punkt.
     const x0 = tx * TILE * BIG - HALF - BIG / 2, z0 = tz * TILE * BIG - HALF - BIG / 2, gx0 = tx * W, gz0 = tz * W, g = o.geometry, P = g.attributes.position.array, Cc = g.attributes.color.array, U = g.attributes.uv.array, idx = g.index.array; let ti = 0;
     for (let j = 0; j <= W; j++) for (let i = 0; i <= W; i++) {
       const k = j * row + i, x = x0 + i * CELL, z = z0 + j * CELL;
-      const h = (this.fine(gx0 + i - 1, gz0 + j - 1) + this.fine(gx0 + i, gz0 + j - 1) + this.fine(gx0 + i - 1, gz0 + j) + this.fine(gx0 + i, gz0 + j)) / 4;
+      let h = 0, hn = 0; for (let dj = -1; dj <= 0; dj++) for (let di = -1; di <= 0; di++) if (this.on(gx0 + i + di, gz0 + j + dj)) { h += this.fine(gx0 + i + di, gz0 + j + dj); hn++; }
+      h = hn ? h / hn : 0;
       const lo = (this.loose(gx0 + i - 1, gz0 + j - 1) + this.loose(gx0 + i, gz0 + j - 1) + this.loose(gx0 + i - 1, gz0 + j) + this.loose(gx0 + i, gz0 + j)) / 4;
       P[k * 3] = x; P[k * 3 + 1] = t.sample(x, z) + h + .015; P[k * 3 + 2] = z; U[k * 2] = x * .8; U[k * 2 + 1] = z * .8;
       const c = t.index(x, z), loose = t.loose[c] > .03; shade(Cc, k * 3, lo, loose ? t.ore[c] : t.oreHere(c), loose ? t.gravel[c] : 0, .85 + .3 * hash(gx0 + i, gz0 + j));
     }
     for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) {
-      const kx = tx * TILE + (i / SUB | 0), kz = tz * TILE + (j / SUB | 0); if (kx >= N || kz >= N || this.active[kz * N + kx] !== 1) continue;
+      const kx = tx * TILE + (i / SUB | 0), kz = tz * TILE + (j / SUB | 0); if (kx >= N || kz >= N || this.active[kz * N + kx] !== 1 || !this.mask[(gz0 + j) * NG + gx0 + i]) continue;
       const a = j * row + i, b = a + 1, c = a + row, d = c + 1; idx[ti++] = a; idx[ti++] = c; idx[ti++] = b; idx[ti++] = b; idx[ti++] = c; idx[ti++] = d;
     }
+    // Klumpene blir liggende på den løse massen også etter at skjæret har dratt videre. Plassen er fast for hver rute, så de flytter seg ikke fra gang til gang.
+    const st = o.userData.stones; let n = 0;
+    for (let j = 0; j < W && n < TILE_SHARDS; j++) for (let i = 0; i < W && n < TILE_SHARDS; i++) {
+      const kx = tx * TILE + (i / SUB | 0), kz = tz * TILE + (j / SUB | 0); if (kx >= N || kz >= N || this.active[kz * N + kx] !== 1) continue;
+      const gx = gx0 + i, gz = gz0 + j, lo = this.loose(gx, gz); if (lo < .45 || !this.mask[gz * NG + gx]) continue;
+      for (let r = 0; r < 2 && n < TILE_SHARDS; r++) {
+        if (hash(gx + r * 31, gz + 5) > .33) continue;
+        const big = hash(gx + r, gz + 2), sz = big > .93 ? .09 + big * .1 : .022 + hash(gx + 4, gz + r) * .05, sh = .7 + .6 * hash(gx + 6, gz + r), a = hash(gx, gz + r + 9) * 40, x = x0 + (i + hash(gx + r, gz + 11)) * CELL, z = z0 + (j + hash(gx + 13, gz + r)) * CELL, c = t.index(x, z);
+        E.set(Math.sin(a) * .9, a * 1.7, Math.cos(a * .8) * .9);
+        st.setMatrixAt(n, M.compose(V.set(x, t.sample(x, z) + this.fine(gx, gz) + sz * .25, z), Q.setFromEuler(E), S.setScalar(sz)));
+        st.setColorAt(n++, t.loose[c] > .03 && hash(gx + 8, gz + r) < t.ore[c] ? C.setRGB(.06 * sh, .22 * sh, .8 * sh) : C.setRGB(.5 * sh, .22 * sh, .11 * sh));
+      }
+    }
+    st.count = n; st.instanceMatrix.needsUpdate = true; if (st.instanceColor) st.instanceColor.needsUpdate = true;
     g.setDrawRange(0, ti); g.attributes.position.needsUpdate = g.attributes.color.needsUpdate = g.attributes.uv.needsUpdate = g.index.needsUpdate = true; normals(g, row, 0, W, 0, W);
   }
   // Terrenget under er endret (ras, graving): flisa må tegnes på nytt så den følger med.
@@ -78,8 +105,8 @@ export class Detail {
 // Arbeidsfeltet rundt ett skjær. h er løs masse, c er hvor mye den faste grunnen er kuttet (eller detalj som lå der fra før), lo hvor løs overflata ser ut.
 export class BladeField {
   constructor(terrain, scene, detail) {
-    Object.assign(this, { t: terrain, det: detail, h: new Float32Array(COUNT), c: new Float32Array(COUNT), lo: new Uint8Array(COUNT), ore: new Float32Array(COUNT), gr: new Float32Array(COUNT), g: new Float32Array(COUNT), mv: new Float32Array(COUNT),
-      used: new Uint8Array(NV * NV), kx: -1, kz: -1, tick: 0, dirty: false, awake: false, total: 0, front: 0, deep: 0, cutNow: 0, alive: 0,
+    Object.assign(this, { t: terrain, det: detail, h: new Float32Array(COUNT), c: new Float32Array(COUNT), lo: new Uint8Array(COUNT), ore: new Float32Array(COUNT), gr: new Float32Array(COUNT), g: new Float32Array(COUNT), mv: new Float32Array(COUNT), lf: new Float32Array(COUNT), box: [0, -1, 0, -1],
+      used: new Uint8Array(NV * NV), on: new Uint8Array(COUNT), kx: -1, kz: -1, tick: 0, dirty: false, awake: false, total: 0, front: 0, deep: 0, cutNow: 0, alive: 0,
       px: new Float32Array(SHARDS), pz: new Float32Array(SHARDS), pa: new Float32Array(SHARDS), pt: new Float32Array(SHARDS), live: new Uint8Array(SHARDS), pool: new Int32Array(512), pooled: 0 });
     const geo = new THREE.PlaneGeometry(1, 1, NF, NF).rotateX(-Math.PI / 2), p = geo.attributes.position, uv = geo.attributes.uv;
     for (let j = 0; j <= NF; j++) for (let i = 0; i <= NF; i++) { p.setXYZ(j * (NF + 1) + i, i * CELL, 0, j * CELL); uv.setXY(j * (NF + 1) + i, i * CELL * .8, j * CELL * .8); }
@@ -87,10 +114,7 @@ export class BladeField {
     this.idx = new Uint32Array(COUNT * 6); geo.setIndex(new THREE.BufferAttribute(this.idx, 1)); geo.setDrawRange(0, 0);
     this.mesh = new THREE.Mesh(geo, material()); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; this.mesh.visible = false; scene.add(this.mesh);
     // Klumper på løs masse: kantete biter i ulik størrelse som følger massen.
-    const shard = new THREE.IcosahedronGeometry(1, 0), sp = shard.attributes.position;
-    for (let i = 0; i < sp.count; i++) { const k = .7 + .6 * Math.abs(Math.sin(sp.getX(i) * 12.9 + sp.getY(i) * 78.2 + sp.getZ(i) * 37.7)); sp.setXYZ(i, sp.getX(i) * k, sp.getY(i) * k * .55, sp.getZ(i) * k); }
-    shard.computeVertexNormals();
-    this.shards = new THREE.InstancedMesh(shard, new THREE.MeshStandardMaterial({ roughness: 1 }), SHARDS); this.shards.castShadow = this.shards.receiveShadow = true; this.shards.frustumCulled = false; this.shards.count = 0; this.mesh.add(this.shards);
+    this.shards = new THREE.InstancedMesh(shardGeo(), SHARDMAT, SHARDS); this.shards.castShadow = this.shards.receiveShadow = true; this.shards.frustumCulled = false; this.shards.count = 0; this.mesh.add(this.shards);
   }
   // Volumet feltet holder utover det terrenget vet om: løs masse pluss det som er kuttet (negativt).
   get volume() { let s = 0; for (let i = 0; i < COUNT; i++) s += this.h[i] + this.c[i]; return s * FA; }
@@ -111,7 +135,9 @@ export class BladeField {
     else if (mean < -1e-6) { const l = Math.min(t.loose[k], -mean); t.loose[k] -= l; t.soil[k] += mean + l; t.grass[k] = 0; t.touch(k); t.wake(k); }
     const r = new Float32Array(36), l8 = new Uint8Array(36);
     for (let j = 0; j < SUB; j++) for (let i = 0; i < SUB; i++) { const q = (b * SUB + j) * NF + a * SUB + i, v = h[q] + c[q] - mean; r[j * SUB + i] = v; l8[j * SUB + i] = lo[q]; big = Math.max(big, Math.abs(v)); h[q] = c[q] = 0; lo[q] = 0; this.mv[q] = 0; }
-    if (big > .012 || rough > 36 * 20) { det.res.set(k, r); det.lo.set(k, l8); det.mark(k, 1); det.touchTile(k); } else { det.res.delete(k); det.lo.delete(k); det.mark(k, 0); }
+    const keep = big > .012 || rough > 36 * 20;
+    for (let j = 0; j < SUB; j++) for (let i = 0; i < SUB; i++) { const q = (b * SUB + j) * NF + a * SUB + i; if (!keep) det.setMask(kx * SUB + i, kz * SUB + j, 0); this.on[q] = 0; }
+    if (keep) { det.res.set(k, r); det.lo.set(k, l8); det.mark(k, 1); det.touchTile(k); } else { det.res.delete(k); det.lo.delete(k); det.mark(k, 0); }
   }
   // Henter detaljen som lå i en grovrute inn i feltet igjen, så skjæret kan jobbe videre på den.
   take(a, b) {
@@ -135,23 +161,26 @@ export class BladeField {
         const na = a - sx, nb = b - sz; this.used[nb * NV + na] = 1;
         for (let j = 0; j < SUB; j++) for (let i = 0; i < SUB; i++) { const q = (b * SUB + j) * NF + a * SUB + i, w = (nb * SUB + j) * NF + na * SUB + i; this.h[w] = old.h[q]; this.c[w] = old.c[q]; this.lo[w] = old.lo[q]; this.ore[w] = old.ore[q]; this.gr[w] = old.gr[q]; }
       }
-      this.live.fill(0);
+      this.live.fill(0); this.on.fill(0);
     }
     this.kx = kx; this.kz = kz; this.ready = true;
     for (let b = 0; b < NV; b++) for (let a = 0; a < NV; a++) { const x2 = kx + a, z2 = kz + b; if (x2 >= 0 && z2 >= 0 && x2 < N && z2 < N && !this.used[b * NV + a] && this.det.res.has(z2 * N + x2)) this.take(a, b); }
-    this.ground(); this.dirty = true;
+    this.ground(); this.claim(); this.dirty = true;
   }
   ground() { const t = this.t, g = this.g, ox = this.ox, oz = this.oz; for (let j = 0, k = 0; j < NF; j++) for (let i = 0; i < NF; i++, k++) g[k] = t.sample(ox + (i + .5) * CELL, oz + (j + .5) * CELL); }
-  // Merker grovrutene der feltet har noe: der senkes det grove terrenget ut av syne og det fine tegnes i stedet.
+  // Finner hvilke fine ruter som er rørt: de har løs masse, er kuttet eller ser løse ut. De og nærmeste nabo tegnes fint, resten er urørt bakke.
   claim() {
-    const { h, c, lo } = this;
-    for (let b = 0; b < NV; b++) for (let a = 0; a < NV; a++) {
-      if (this.used[b * NV + a]) continue;
-      let any = false;
-      for (let j = 0; j < SUB && !any; j++) for (let i = 0; i < SUB; i++) { const q = (b * SUB + j) * NF + a * SUB + i; if (h[q] > .004 || c[q] < -.004 || c[q] > .004 || lo[q]) { any = true; break; } }
-      const kx = this.kx + a, kz = this.kz + b;
-      if (any && kx >= 0 && kz >= 0 && kx < N && kz < N) { this.used[b * NV + a] = 1; this.det.mark(kz * N + kx, 2); this.dirty = true; }
+    const { h, c, lo, on, det } = this, hit = this.hit ??= new Uint8Array(COUNT);
+    for (let i = 0; i < COUNT; i++) hit[i] = h[i] > .004 || c[i] < -.004 || c[i] > .004 || lo[i] ? 1 : 0;
+    this.used.fill(0);
+    for (let j = 0; j < NF; j++) for (let i = 0; i < NF; i++) {
+      const q = j * NF + i; let v = hit[q];
+      for (let dj = -1; !v && dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const x = i + di, z = j + dj; if (x >= 0 && z >= 0 && x < NF && z < NF && hit[z * NF + x]) { v = 1; break; } }
+      if (on[q] !== v) { on[q] = v; this.dirty = true; }
+      det.setMask(this.kx * SUB + i, this.kz * SUB + j, v ? 255 : 0);
+      if (v) this.used[(j / SUB | 0) * NV + (i / SUB | 0)] = 1;
     }
+    for (let b = 0; b < NV; b++) for (let a = 0; a < NV; a++) { const kx = this.kx + a, kz = this.kz + b; if (kx < 0 || kz < 0 || kx >= N || kz >= N) continue; const k = kz * N + kx; if (this.used[b * NV + a]) det.mark(k, 2); else if (det.active[k] === 2) det.mark(k, 0); }
   }
   // Ett steg. b er skjæret: midten av eggen (x, y, z), normalen framover (nx, nz), retningen mot venstre (rx, rz), halv bredde hw, høyde top,
   // left (hvor mye eggen stiger per meter mot venstre), act og speed (hvor fort det går), cut (om det får kutte fast grunn) og cap (hva det rommer).
@@ -166,39 +195,52 @@ export class BladeField {
     // Skjæret tar alt som står over eggen der stålet er. Løs masse følger med med en gang, fast grunn skrapes så fort den lar seg kutte.
     // Det som tas, legges rett foran stålet. Bak blir det liggende en jevn renne i skjærets bredde.
     const reach = (b.hw + 1.2) / CELL, ci = (b.x - ox) / CELL, cj = (b.z - oz) / CELL, i0 = Math.max(0, Math.floor(ci - reach)), i1 = Math.min(NF - 1, Math.ceil(ci + reach)), j0 = Math.max(0, Math.floor(cj - reach)), j1 = Math.min(NF - 1, Math.ceil(cj + reach));
+    // Stålet buer bakover fra eggen. R er hvor dypt buen går. Massen ligger inne i buen, oppå stålet, og først det som kommer bak buen, skyves fram.
+    const R = b.R, lf = this.lf, [p0, p1, q0, q1] = this.box; for (let j = q0; j <= q1; j++) for (let ii = p0; ii <= p1; ii++) lf[j * NF + ii] = 0;
+    this.box = [i0, i1, j0, j1];
     for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
       const i = j * NF + ii, x = ox + (ii + .5) * CELL, z = oz + (j + .5) * CELL, d = D(x, z), l = L(x, z);
-      if (Math.abs(l) > b.hw || d >= 0 || d < -.8) continue;
-      const over = g[i] + c[i] + h[i] - (b.y + l * b.left); if (over <= 1e-5) continue;
-      const k = t.index(x, z), soft = t.loose[k] > .03, loose = Math.min(h[i], over); let firm = 0;
-      if (over > loose && b.cut && !t.locked(k)) { firm = Math.min(over - loose, dt * (soft ? 3 : t.soil[k] <= t.rock[k] ? .15 : .9) * (soft ? 1 : full)); this.deep = Math.max(this.deep, over - loose - firm); }
-      const got = loose + firm; if (got <= 1e-6) continue;
-      const so = soft ? t.ore[k] : t.oreHere(k), sg = soft ? t.gravel[k] : 0, mo = (ore[i] * loose + so * firm) / got, mg = (gr[i] * loose + sg * firm) / got;
-      h[i] -= loose; c[i] -= firm; lo[i] = 0; this.cutNow += firm * FA;
-      const fwd = .06 + .4 * b.act * hash(i + this.tick, d) - d, q = this.cell(x + b.nx * fwd, z + b.nz * fwd);
-      if (q < 0) this.toTerrain(x, z, got * FA, mo, mg); else this.put(q, got, mo, mg);
+      if (Math.abs(l) > b.hw || d >= 0 || d < -R - .7) continue;
+      const edge = b.y + l * b.left, k = t.index(x, z), soft = t.loose[k] > .03, overF = g[i] + c[i] - edge; let firm = 0;
+      if (overF > 1e-5 && b.cut && !t.locked(k)) { firm = Math.min(overF, dt * (soft ? 3 : t.soil[k] <= t.rock[k] ? .15 : .9) * (soft ? 1 : full)); this.deep = Math.max(this.deep, overF - firm); }
+      if (firm > 0) { c[i] -= firm; this.cutNow += firm * FA; this.put(i, firm, soft ? t.ore[k] : t.oreHere(k), soft ? t.gravel[k] : 0); any = true; }
+      lo[i] = h[i] > .01 ? 255 : 0;
+      if (d >= -R) { lf[i] = Math.max(0, edge + .8 * -d - g[i] - c[i]); continue; }   // inne i buen: massen hviler på stålet
+      const over = Math.min(h[i], g[i] + c[i] + h[i] - edge); if (over <= 1e-5) continue;
+      // bak buen: stålet tar massen med seg. Den havner litt ulikt hver gang, så haugen ikke blir en rett pølse.
+      const fwd = -R + .05 + .35 * hash(i + this.tick, d) * (.3 + b.act) - d, side = (hash(i, this.tick * 7) - .5) * CELL * 2.2 * b.act; let q = this.cell(x + b.nx * fwd + b.rx * side, z + b.nz * fwd + b.rz * side);
+      // Er haugen der alt høyere enn skjæret, velter massen videre framover til den finner plass.
+      for (let n = 1; n <= 20 && q >= 0 && g[q] + c[q] + lf[q] + h[q] > edge + b.top * .85; n++) q = this.cell(x + b.nx * (fwd + n * CELL) + b.rx * side, z + b.nz * (fwd + n * CELL) + b.rz * side);
+      h[i] -= over; if (q < 0) this.toTerrain(x, z, over * FA, ore[i], gr[i]); else this.put(q, over, ore[i], gr[i]);
       any = true;
     }
     // Ras: løs masse brattere enn rasvinkelen siger til laveste nabo. Gjennom skjæret går det bare hvis haugen er høyere enn overkanten.
-    for (let pass = 0; pass < 2; pass++) for (let q = 0; q < COUNT; q++) {
-      const i = pass ? COUNT - 1 - q : q, hi = h[i]; if (hi < 1e-5) continue;
-      const ix = i % NF, iz = i / NF | 0, top = g[i] + c[i] + hi, x = ox + (ix + .5) * CELL, z = oz + (iz + .5) * CELL, d = D(x, z), l = L(x, z);
-      const edge = b.y + l * b.left + b.top, wall = d >= 0 && d < CELL * 1.6 && Math.abs(l) <= b.hw && top < edge;
-      const near = d > -.3 && d < 2.6 && Math.abs(l) < b.hw + 1.6, lim = near ? TAN * (1 - .4 * b.act) : TAN, wing = d >= 0 && d < .45 && Math.abs(l) <= b.hw && top < edge;
+    const flow = i => {
+      const hi = h[i]; if (hi < 1e-5) return;
+      const ix = i % NF, iz = i / NF | 0, top = g[i] + c[i] + lf[i] + hi, x = ox + (ix + .5) * CELL, z = oz + (iz + .5) * CELL, d = D(x, z), l = L(x, z);
+      const edge = b.y + l * b.left + b.top, wall = d >= -R && d < -R + CELL * 1.6 && Math.abs(l) <= b.hw && top < edge;
+      // Rasvinkelen er ikke lik overalt: jord har klumper og fuktige flekker, så noen steder står den brattere og andre steder glir den lett.
+      const near = d > -R - .3 && d < 2.6 && Math.abs(l) < b.hw + 1.6, rough = .78 + .44 * hash(this.kx * SUB + ix + (near ? this.tick >> 4 : 0), this.kz * SUB + iz);
+      const lim = (near ? TAN * (1 - .4 * b.act) : TAN) * rough, wing = d >= -R && d < .45 && Math.abs(l) <= b.hw && top < edge;
       let best = lim, to = -1, dx = 0, dz = 0;
       for (let k = 0; k < 4; k++) {
         const ax = k === 0 ? 1 : k === 1 ? -1 : 0, az = k === 2 ? 1 : k === 3 ? -1 : 0, jx = ix + ax, jz = iz + az;
-        if (wall && D(x + ax * CELL, z + az * CELL) < 0) continue;
+        if (wall && D(x + ax * CELL, z + az * CELL) < -R) continue;
         if (wing && Math.abs(L(x + ax * CELL, z + az * CELL)) > b.hw) continue;
-        const n = jz * NF + jx, drop = jx < 0 || jz < 0 || jx >= NF || jz >= NF ? top - t.sample(x + ax * CELL, z + az * CELL) : top - g[n] - c[n] - h[n];
+        const n = jz * NF + jx, drop = jx < 0 || jz < 0 || jx >= NF || jz >= NF ? top - t.sample(x + ax * CELL, z + az * CELL) : top - g[n] - c[n] - lf[n] - h[n];
         if (drop > best) { best = drop; to = k; dx = ax; dz = az; }
       }
-      if (to < 0) continue;
-      const dh = Math.min(hi, (best - lim) * .45 + 1e-5), jx = ix + dx, jz = iz + dz; h[i] = hi - dh; any = true;
+      if (to < 0) return;
+      const dh = Math.min(hi, (best - lim) * (.3 + .3 * hash(i, this.tick)) + 1e-5), jx = ix + dx, jz = iz + dz; h[i] = hi - dh; any = true;
       if (jx < 0 || jz < 0 || jx >= NF || jz >= NF) this.toTerrain(x + dx * CELL, z + dz * CELL, dh * FA, ore[i], gr[i]);
       else { const keep = mv[jz * NF + jx]; this.put(jz * NF + jx, dh, ore[i], gr[i]); if (dh > 2e-4) mv[i] = 1; else mv[jz * NF + jx] = keep; }
-    }
-    for (let i = 0; i < COUNT; i++) { if (h[i] <= 0) continue; total += h[i]; const x = ox + (i % NF + .5) * CELL, z = oz + ((i / NF | 0) + .5) * CELL, d = D(x, z); if (d >= -.1 && d < 2.2 && Math.abs(L(x, z)) <= b.hw + .4) front += h[i]; }
+    };
+    for (let q = 0; q < COUNT; q++) flow(q);
+    for (let q = COUNT - 1; q >= 0; q--) flow(q);
+    // Rundt skjæret, der massen kommer fortest, regnes raset flere ganger per steg. Ellers rekker ikke haugen å flyte ut, og den vokser til en vegg.
+    const m0 = Math.max(0, i0 - 16), m1 = Math.min(NF - 1, i1 + 16), n0 = Math.max(0, j0 - 16), n1 = Math.min(NF - 1, j1 + 16);
+    for (let pass = 0; pass < 6; pass++) { if (pass & 1) { for (let j = n1; j >= n0; j--) for (let ii = m1; ii >= m0; ii--) flow(j * NF + ii); } else for (let j = n0; j <= n1; j++) for (let ii = m0; ii <= m1; ii++) flow(j * NF + ii); }
+    for (let i = 0; i < COUNT; i++) { if (h[i] <= 0) continue; total += h[i]; const x = ox + (i % NF + .5) * CELL, z = oz + ((i / NF | 0) + .5) * CELL, d = D(x, z); if (d >= -R - .1 && d < 2.2 && Math.abs(L(x, z)) <= b.hw + .4) front += h[i]; }
     this.total = total * FA; this.front = front * FA; this.awake = any; if (any || moved) this.dirty = true;
     if (this.tick % 6 === 0) this.claim();
     this.stones(dt, b, D, L);
@@ -217,10 +259,10 @@ export class BladeField {
       }
       alive++;
       const d = D(px[k], pz[k]), l = L(px[k], pz[k]);
-      if (Math.abs(l) <= b.hw && d < 0 && d > -.8) { const f = .05 + .45 * b.act * hash(k, this.tick) - d; px[k] += b.nx * f; pz[k] += b.nz * f; pa[k] += 2 + hash(k, 5) * 3; continue; }
+      if (Math.abs(l) <= b.hw && d < -b.R && d > -b.R - .7) { const f = -b.R + .05 + .45 * b.act * hash(k, this.tick) - d; px[k] += b.nx * f; pz[k] += b.nz * f; pa[k] += 2 + hash(k, 5) * 3; continue; }
       const stir = d > -.3 && d < 2.4 && Math.abs(l) < b.hw + 1.4 ? b.act : 0;
       if (this.mv[i] > .2 || stir > .05) {
-        const ix = i % NF, iz = i / NF | 0, s0 = g[i] + c[i] + h[i], su = n => g[n] + c[n] + h[n];
+        const ix = i % NF, iz = i / NF | 0, lf = this.lf, s0 = g[i] + c[i] + lf[i] + h[i], su = n => g[n] + c[n] + lf[n] + h[n];
         const gx = (ix + 1 < NF ? su(i + 1) : s0) - (ix > 0 ? su(i - 1) : s0), gz = (iz + 1 < NF ? su(i + NF) : s0) - (iz > 0 ? su(i - NF) : s0), slope = Math.hypot(gx, gz) / (2 * CELL);
         const v = this.mv[i] > .2 ? Math.max(0, slope - .45) * 1.6 : 0, inv = 1 / (Math.hypot(gx, gz) || 1), jx = (hash(k, this.tick * 3) - .5) * stir * .6, jz = (hash(k + 7, this.tick * 3) - .5) * stir * .6;
         px[k] += (-gx * inv * v + b.nx * stir * b.speed * .55 + jx) * dt; pz[k] += (-gz * inv * v + b.nz * stir * b.speed * .55 + jz) * dt; pa[k] += (v + stir) * dt * 6;
@@ -234,13 +276,13 @@ export class BladeField {
     this.dirty = false;
     const { h, c, g, lo, used } = this, row = NF + 1, geo = this.mesh.geometry, p = geo.attributes.position, col = geo.attributes.color.array, ox = this.ox, oz = this.oz; let t = 0, n = 0;
     this.mesh.position.set(ox, 0, oz);
-    const on = (i, j) => i >= 0 && j >= 0 && i < NF && j < NF && used[(j / SUB | 0) * NV + (i / SUB | 0)];
+    const on = (i, j) => i >= 0 && j >= 0 && i < NF && j < NF && this.on[j * NF + i];
     // Bare området der feltet er i bruk, regnes og tegnes.
     let a0 = NV, a1 = -1, b0 = NV, b1 = -1; for (let b = 0; b < NV; b++) for (let a = 0; a < NV; a++) if (used[b * NV + a]) { if (a < a0) a0 = a; if (a > a1) a1 = a; if (b < b0) b0 = b; if (b > b1) b1 = b; }
     const i0 = a0 * SUB, i1 = Math.min(NF, (a1 + 1) * SUB), j0 = b0 * SUB, j1 = Math.min(NF, (b1 + 1) * SUB);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       let s = 0, w = 0, l = 0, o = 0, gv = 0, hs = 0;
-      for (let b = j - 1; b <= j; b++) for (let a = i - 1; a <= i; a++) { if (!on(a, b)) continue; const q = b * NF + a; s += g[q] + c[q] + h[q]; l += lo[q]; o += this.ore[q] * h[q]; gv += this.gr[q] * h[q]; hs += h[q]; w++; }
+      for (let b = j - 1; b <= j; b++) for (let a = i - 1; a <= i; a++) { if (!on(a, b)) continue; const q = b * NF + a; s += g[q] + c[q] + this.lf[q] + h[q]; l += lo[q]; o += this.ore[q] * h[q]; gv += this.gr[q] * h[q]; hs += h[q]; w++; }
       if (!w) continue;
       const k = j * row + i; p.setY(k, s / w + .015); shade(col, k * 3, l / w / 255, hs > 0 ? o / hs : 0, hs > 0 ? gv / hs : 0, .85 + .3 * hash(this.kx * SUB + i, this.kz * SUB + j));
     }
@@ -249,10 +291,10 @@ export class BladeField {
     geo.index.needsUpdate = true; geo.setDrawRange(0, t); this.mesh.visible = t > 0; p.needsUpdate = geo.attributes.color.needsUpdate = true; if (t) normals(geo, row, i0, i1, j0, j1);
     for (let k = 0; k < SHARDS; k++) {
       if (!this.live[k]) continue;
-      const i = this.cell(this.px[k], this.pz[k]); if (i < 0 || lo[i] < 60) continue;
+      const i = this.cell(this.px[k], this.pz[k]); if (i < 0 || lo[i] < 60 || !this.on[i]) continue;
       const big = hash(k, 2), s = big > .93 ? .09 + big * .1 : .022 + hash(k, 4) * .05, sh = .7 + .6 * hash(k, 6), a = this.pa[k];
       E.set(Math.sin(a) * .9, a * 1.7, Math.cos(a * .8) * .9);
-      this.shards.setMatrixAt(n, M.compose(V.set(this.px[k] - ox, g[i] + c[i] + h[i] + s * .25, this.pz[k] - oz), Q.setFromEuler(E), S.setScalar(s)));
+      this.shards.setMatrixAt(n, M.compose(V.set(this.px[k] - ox, g[i] + c[i] + this.lf[i] + h[i] + s * .25, this.pz[k] - oz), Q.setFromEuler(E), S.setScalar(s)));
       this.shards.setColorAt(n++, hash(k, 8) < this.ore[i] ? C.setRGB(.06 * sh, .22 * sh, .8 * sh) : C.setRGB(.5 * sh, .22 * sh, .11 * sh));
     }
     this.shards.count = n; this.shards.instanceMatrix.needsUpdate = true; if (this.shards.instanceColor) this.shards.instanceColor.needsUpdate = true;

@@ -9,18 +9,31 @@ float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
 
 // Fotoskannede teksturer fylles inn av looks.js. Til de er lastet (PHOTO), brukes støyteksturene.
 const PHOTO = ['tSoilA', 'tSoilN', 'tGrassA', 'tGrassN', 'tRockA', 'tGravA', 'tGravN'];
+// Der det ligger fint terreng oppå, tegnes ikke det grove. MASK er et kart i fin oppløsning over hvor det gjelder, og fylles av felt.js.
+export const MASK = { tMask: { value: null }, uMask: { value: new THREE.Vector2(0, 1) } };
+const MASK_GLSL = 'uniform sampler2D tMask;uniform vec2 uMask;';
+function groundDepth() {
+  const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  d.onBeforeCompile = s => {
+    Object.assign(s.uniforms, MASK);
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP=position;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;' + MASK_GLSL).replace('void main() {', 'void main() {\nif(texture2D(tMask,(vP.xz+uMask.x)*uMask.y).r>.5)discard;');
+  };
+  return d;
+}
 function groundMaterial(tex) {
   const m = new THREE.MeshStandardMaterial({ roughness: .97, metalness: 0 });
   m.photo = Object.fromEntries(PHOTO.map(k => [k, { value: null }]));
   m.onBeforeCompile = s => {
-    s.uniforms.tLum = { value: tex.lum }; s.uniforms.tNrm = { value: tex.nrm }; Object.assign(s.uniforms, m.photo);
+    s.uniforms.tLum = { value: tex.lum }; s.uniforms.tNrm = { value: tex.nrm }; Object.assign(s.uniforms, m.photo, MASK);
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 splat;attribute vec2 deep;varying vec4 vSplat;varying vec2 vDeep;varying vec3 vP;varying vec3 vN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplat=splat;vDeep=deep;vP=position;vN=normal;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform sampler2D tLum,tNrm,${PHOTO.join(',')};varying vec4 vSplat;varying vec2 vDeep;varying vec3 vP;varying vec3 vN;` + NOISE)
+      .replace('#include <common>', `#include <common>\nuniform sampler2D tLum,tNrm,${PHOTO.join(',')};varying vec4 vSplat;varying vec2 vDeep;varying vec3 vP;varying vec3 vN;` + MASK_GLSL + NOISE)
       .replace('#include <color_fragment>', `
         vec2 p=vP.xz;float big=vn(p*.045),mid=vn(p*.4+7.);
+        if(texture2D(tMask,(p+uMask.x)*uMask.y).r>.5)discard;
         // Samme tekstur i to størrelser, så mønsteret ikke gjentar seg synlig.
         vec4 l=texture2D(tLum,p*.31)*.62+texture2D(tLum,p*.067+.4)*.38;
         float lr=texture2D(tLum,vec2(vP.x+vP.z,vP.y*1.4)*.2).b;
@@ -96,7 +109,7 @@ export class Landscape {
       const g = new THREE.BufferGeometry(); for (const n in geo.attributes) g.setAttribute(n, geo.attributes[n]);
       g.setIndex(new THREE.BufferAttribute(idx, 1));
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3((cx + chunk / 2) * CELL - HALF, 20, (cz + chunk / 2) * CELL - HALF), 45);
-      const m = new THREE.Mesh(g, mat); m.receiveShadow = m.castShadow = true; scene.add(m);
+      const m = new THREE.Mesh(g, mat); m.receiveShadow = m.castShadow = true; m.customDepthMaterial = groundDepth(); scene.add(m);
     }
     scene.add(this.outside(), this.water());
     terrain.dirty = { x0: 0, x1: N - 1, z0: 0, z1: N - 1 };
@@ -113,7 +126,7 @@ export class Landscape {
       const l = t.heightAt(x ? i - 1 : i), r = t.heightAt(x < N - 1 ? i + 1 : i);
       const u = t.heightAt(z ? i - N : i), w = t.heightAt(z < N - 1 ? i + N : i);
       const nx = l - r, nz = u - w, ny = 2 * CELL, len = Math.hypot(nx, ny, nz);
-      P[i * 3] = x * CELL - HALF; P[i * 3 + 1] = t.sunk?.[i] ? h - 4 : h; P[i * 3 + 2] = z * CELL - HALF;
+      P[i * 3] = x * CELL - HALF; P[i * 3 + 1] = h; P[i * 3 + 2] = z * CELL - HALF;
       Q[i * 3] = nx / len; Q[i * 3 + 1] = ny / len; Q[i * 3 + 2] = nz / len;
       const lo = clamp(t.loose[i] * 8, 0, 1);
       S[i * 4] = t.grass[i]; S[i * 4 + 1] = t.gravel[i] * lo; S[i * 4 + 3] = t.pack[i];
