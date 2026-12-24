@@ -477,7 +477,13 @@ export class Excavator extends Machine {
     gx = this.x + dx / d * reach; gz = this.z + dz / d * reach;
     if (inp.active && !this.digging) this.rest = this.local(gx, gz);
     const ground = t.sample(gx, gz);
-    const gy = this.digging ? ground - .1 - .75 * K * Math.sin(Math.PI * this.phase) : Math.max(ground + 1.7 * K, over ? truck.rimY + 1.5 * K : -99);
+    // Manuell styring: Q og E senker og løfter skuffa, Z og C krøller den inn og åpner den. Høyden måles fra bakken maskinen står på.
+    // Over en halv meter holder skuffa seg også klar av terrenget. Senkes den lavere, er det for å grave.
+    const man = inp.active ? 1 : 0, canDig = !full && !over;
+    this.hRel = clamp((this.hRel ?? 1.7 * K) + man * (inp.lift ?? 0) * 2.2 * this.hyd * dt, -2.4 * K, 5.5 * K);
+    this.curl = clamp((this.curl ?? -1.15) - man * (inp.angle ?? 0) * 1.7 * this.hyd * dt, -1.15, 1.15);
+    const high = this.hRel > .5 * K;
+    const gy = this.digging ? ground - .1 - .75 * K * Math.sin(Math.PI * this.phase) : Math.max(this.y + this.hRel, high ? ground + .3 : -99, over ? truck.rimY + 1.5 * K : -99);
     // Skuffa flyttes slik hydraulikken gjør det: overvogna svinger, armen går ut og inn, og skuffa går opp og ned, hver med sin fart.
     // Farten bygger seg opp og bremses ned, så armen ikke rykker. Større maskiner svinger saktere.
     const k = 1 - Math.exp(-dt * 7), ease = 1 - Math.exp(-dt * 5), slow = Math.max(1, K) ** .5;
@@ -487,12 +493,16 @@ export class Excavator extends Machine {
     const a1 = a0 + this.swingV * dt, r1 = clamp(r0 + this.armV * dt, 3.4 * K, 9.6 * K);
     this.tip.x = this.x + Math.sin(a1) * r1; this.tip.z = this.z + Math.cos(a1) * r1;
     this.liftV = lerp(this.liftV ?? 0, clamp((gy - this.tip.y) * 4, -3.2, 3.2) * this.hyd, 1 - Math.exp(-dt * 8)); this.tip.y += this.liftV * dt;
-    if (!this.digging) this.tip.y = Math.max(this.tip.y, t.sample(this.tip.x, this.tip.z) + .2);
+    const under = t.sample(this.tip.x, this.tip.z);
+    // Skuffa går ikke gjennom fast bakke. Den biter seg ned et tak om gangen, og kommer dypere etter hvert som massen tas ut.
+    if (!this.digging) this.tip.y = Math.max(this.tip.y, high || !canDig ? under + .2 : under - .35 * K);
     this.tipVel.set(this.tip.x - px, this.tip.y - py, this.tip.z - pz).multiplyScalar(1 / dt);
     this.work = 0;
-    if (this.digging) {
+    // For hånd tar skuffa masse når tennene er nede i bakken, skuffa ikke står åpen, og den dras eller krølles gjennom massen. Står den stille, tar den ingenting.
+    const hand = !this.digging && man && canDig && this.tip.y < under - .03 && this.curl < .9 ? clamp((this.tipVel.length() + Math.abs(inp.angle ?? 0) * 1.4) / 1.2, 0, 1) : 0;
+    if (this.digging || hand > 0) {
       // Skuffa fylles mens den dras gjennom massen: en full skuffe tar omtrent ett drag på halvannet sekund, ikke et øyeblikk.
-      const before = this.load.v, budget = this.cap * dt / 1.5 * this.hyd;
+      const before = this.load.v, budget = this.cap * dt / 1.5 * this.hyd * (this.digging ? 1 : hand);
       t.each(this.tip.x, this.tip.z, .35 + .6 * K + this.cap * .1, (i, dist) => {
         const room = Math.min(this.cap - this.load.v, budget - (this.load.v - before)); if (room <= 0) return;
         const cut = t.heightAt(i) - this.tip.y - dist * .25;
@@ -509,9 +519,11 @@ export class Excavator extends Machine {
         if (q < r.r + .7 && Math.abs(this.tip.y - r.y) < r.r + .8) { r.vx += (ex / (q || 1) * 6 + this.tipVel.x) * dt * 3; r.vz += (ez / (q || 1) * 6 + this.tipVel.z) * dt * 3; r.awake = true; }
       }
     }
-    const dump = inp.active && inp.dump && this.load.v > 0;
-    this.open = lerp(this.open, dump ? 1 : 0, 1 - Math.exp(-dt * 8));
-    if (dump && this.open > .5) this.w.pour(this.load, dt * this.cap * 1.3, T.copy(this.tip).setY(this.tip.y + .1), this.tipVel, .5, .02);
+    // Skuffevinkelen: under automatisk graving følger den draget, ellers står den der du har satt den. Mellomrom åpner den helt.
+    // Massen renner ut når skuffa er åpnet forbi vannrett, fortere jo mer den er åpnet.
+    this.attT = this.digging ? .3 - this.phase * 1.1 : Math.max(this.curl, inp.active && inp.dump ? 1.15 : -9);
+    const att = this.att ?? -1.15, out = this.digging || hand > 0 ? 0 : clamp((att - .4) / .5, 0, 1); this.open = clamp((att + 1.15) / 2.3, 0, 1);
+    if (out > 0 && this.load.v > 0) this.w.pour(this.load, dt * this.cap * 1.3 * out, T.copy(this.tip).setY(this.tip.y + .1), this.tipVel, .5, .02);
   }
   after(dt) {
     const p = this.model.worldToLocal(T.copy(this.tip)), L1 = 5.5, L2 = 3.3;
@@ -521,7 +533,7 @@ export class Excavator extends Machine {
     const a = base + Math.acos(clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1));
     const b = Math.atan2(Math.sin(base) * d - L1 * Math.sin(a), Math.cos(base) * d - L1 * Math.cos(a));
     this.boom.rotation.x = -a; this.stick.rotation.x = -(b - a);
-    const att = this.digging ? .3 - this.phase * 1.1 : lerp(-1.15, 1.15, this.open);
+    const att = this.attT ?? (this.digging ? .3 - this.phase * 1.1 : lerp(-1.15, 1.15, this.open));
     this.att = lerp(this.att ?? att, att, 1 - Math.exp(-dt * 9));
     this.bucket.rotation.x = b - this.att;
     this.fill.show(this.load, this.cap);
