@@ -131,6 +131,7 @@ function spawn(u, at) {
 function removeMachine(m) {
   if (active === m) { person.place(m.x, m.z, m.yaw); person.root.visible = true; active = person; cam.dist = 7; cam.cab = false; }
   if (m.bed) debris.detachBed(m.bed);
+  if (m.scoop) debris.detachScoop(m.scoop);
   debris.bins = debris.bins.filter(x => x !== m);
   if (m.field) { m.field.commitAll(); m.field.dispose(); }
   if (m.guide) scene.remove(m.guide);

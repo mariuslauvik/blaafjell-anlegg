@@ -43,7 +43,7 @@ export class Bed {
 
 export class Grains {
   constructor(world, map) {
-    this.w = world; this.rw = new RAPIER.World({ x: 0, y: -9.81, z: 0 }); this.items = []; this.beds = []; this.bins = []; this.cost = 0;   // bins er beholdere som tar imot klumper selv, som kassa på modelldumperen
+    this.w = world; this.rw = new RAPIER.World({ x: 0, y: -9.81, z: 0 }); this.items = []; this.beds = []; this.bins = []; this.scoops = []; this.cost = 0;   // bins er beholdere som tar imot klumper selv, som kassa på modelldumperen
     this.rw.integrationParameters.numSolverIterations = 2;   // jord trenger ikke stive stabler, og dette halverer regnetiden
     this.free = Array.from({ length: MAX }, (_, i) => MAX - 1 - i);
     this.mesh = new THREE.InstancedMesh(pebble(), new THREE.MeshStandardMaterial({ map, roughness: 1 }), MAX * K);
@@ -64,6 +64,23 @@ export class Grains {
     const k = bed.k ?? 1, wall = (hx, hy, hz, x, y, z) => this.rw.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(.75), body);
     if (!bed.v) { wall(1.6 * k, .3, 2.6 * k, 0, -.3, 2.3 * k); wall(1.9 * k, 1.0 * k, .3, 0, .975 * k, 4.61 * k + .3); }   // bunn og frontvegg i en kassa som er en boks
     this.beds.push(b); this.resizeBed(bed);
+  }
+  // En skuffe som fysisk beholder. Skallet er modellens egen skuffe som trekantnett, og følger leddet node.
+  // box er rommet som regnes som skuffa, i leddets egne mål. Klumper der inne telles som last og går ikke tilbake til bakken selv om skuffa står nede i jorda.
+  attachScoop(node, verts, idx, box) {
+    const body = this.rw.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+    this.rw.createCollider(RAPIER.ColliderDesc.trimesh(verts, idx).setFriction(1.3), body);
+    const s = { scoop: true, node, body, box, last: new THREE.Matrix4(), lastQ: new THREE.Quaternion(), inv: new THREE.Matrix4(), move: new THREE.Matrix4(), fresh: true, vel: new THREE.Vector3(), was: new THREE.Vector3(), loose: true, jump: false, open: false, v: 0, ore: 0, gravel: 0, volume: 0, oreVolume: 0, gravelVolume: 0 };
+    this.scoops.push(s); return s;
+  }
+  detachScoop(s) {
+    for (let n = this.items.length - 1; n >= 0; n--) if (this.items[n].bed === s || this.items[n].frozen === s) this.remove(n);
+    this.rw.removeRigidBody(s.body); this.scoops = this.scoops.filter(x => x !== s);
+  }
+  // Legger en klump i skuffa, i punktet (x, y, z) i leddets egne mål. Den får skuffas fart, så den ikke slenges ut.
+  spawnIn(s, x, y, z, v, ore, gravel) {
+    if (!this.free.length) return null;
+    L.set(x, y, z).applyMatrix4(s.node.matrixWorld); const it = this.spawn(v, ore, gravel, L.x, L.y, L.z, s.vel.x, s.vel.y, s.vel.z); it.bed = s; return it;
   }
   // Tar bort kassa når dumperen byttes ut. Lasten som lå i den, tas ut av fysikken.
   detachBed(bed) {
@@ -188,6 +205,19 @@ export class Grains {
       b.peak = Math.max(b.peak * .98, b.jolt);
       b.last.copy(m); b.lastQ.copy(Q); b.inv.copy(m).invert(); b.gate.setEnabled(!b.open()); b.v = b.ore = b.gravel = 0;
     }
+    for (const s of this.scoops) {
+      const m = s.node.matrixWorld; m.decompose(V, Q, S);
+      s.jump = !s.fresh && (V.distanceToSquared(L.setFromMatrixPosition(s.last)) > 1 || Q.angleTo(s.lastQ) > .3);
+      s.move.multiplyMatrices(m, s.inv);   // flytter et punkt som satt fast i skuffa forrige bilde, dit det er nå
+      if (s.jump || s.fresh) {
+        s.body.setTranslation(V, true); s.body.setRotation(Q, true);
+        if (s.jump) for (const it of this.items) if (it.bed === s && !it.frozen) { const p = it.body.translation(); L.set(p.x, p.y, p.z).applyMatrix4(s.move); it.body.setTranslation(L, true); it.body.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+        s.vel.set(0, 0, 0); s.move.identity();
+      } else s.vel.copy(V).sub(L.setFromMatrixPosition(s.last)).divideScalar(h);
+      s.was.copy(s.vel); s.fresh = false;
+      s.body.setNextKinematicTranslation(V); s.body.setNextKinematicRotation(Q);
+      s.loose = s.open; s.last.copy(m); s.lastQ.copy(Q); s.inv.copy(m).invert(); s.v = s.ore = s.gravel = 0;
+    }
     // Klumper som ligger fast, flyttes med kassa. Skal lasten løsne, slippes de før fysikken regner.
     for (const it of this.items) {
       const b = it.frozen; if (!b) continue;
@@ -199,7 +229,8 @@ export class Grains {
     if (this.items.length) { this.rw.timestep = Math.min(dt, 1 / 30); this.rw.step(); }
     for (let n = this.items.length - 1; n >= 0; n--) {
       const it = this.items[n], p = it.body.translation(); it.bed = it.frozen;
-      if (!it.frozen && this.bins.some(bin => bin.catch(p, it))) { this.remove(n); continue; }   // klumpen landet i en beholder og er blitt en del av lasten der
+      if (!it.bed) for (const s of this.scoops) { const o = s.box; L.set(p.x, p.y, p.z).applyMatrix4(s.inv); if (Math.abs(L.x) < o.x && L.z > o.z0 && L.z < o.z1 && L.y > o.y0 && L.y < o.y1) { it.bed = s; break; } }
+      if (!it.bed && this.bins.some(bin => bin.catch(p, it))) { this.remove(n); continue; }   // klumpen landet i en beholder og er blitt en del av lasten der
       if (!it.bed) for (const b of this.beds) {
         L.set(p.x, p.y, p.z).applyMatrix4(b.inv);
         const v = b.bed.v, hx = v ? v.rh + .5 : 1.8, za = v ? v.zl - .5 : -.5, zb = v ? v.zf + 1.4 : 5.2, ya = v ? v.fy - .4 : -.35;   // rommet som regnes som kassa
@@ -214,7 +245,13 @@ export class Grains {
           this.remove(n); continue;
         }
       }
-      if (b && !it.frozen) {
+      if (b?.scoop && !it.frozen) {
+        // Massen i skuffa følger stålet den ligger mot, slik fuktig jord gjør, så den ikke skvetter ut når armen svinger. Åpnes skuffa, slipper den taket.
+        L.set(p.x, p.y, p.z).applyMatrix4(b.move); const v = it.body.linvel(), ux = (L.x - p.x) / h, uy = (L.y - p.y) / h, uz = (L.z - p.z) / h, k = Math.min(1, (b.loose ? 1.5 : 9) * dt), dx = ux - v.x, dy = uy - v.y, dz = uz - v.z;
+        it.body.setLinvel({ x: v.x + dx * k, y: v.y + dy * k * .5, z: v.z + dz * k }, false);
+        it.calm = dx * dx + dy * dy + dz * dz < .12 ? (it.calm ?? 0) + dt : 0;
+        if (it.calm > .45 && !b.loose) this.freeze(it, b);
+      } else if (b && !it.frozen) {
         // Løs masse på planet bremses mot kassa, slik tung, fuktig jord henger sammen. Ligger den rolig et halvt sekund, legger den seg fast.
         const v = it.body.linvel(), k = Math.min(1, 3 * dt), dx = b.vel.x - v.x, dy = b.vel.y - v.y, dz = b.vel.z - v.z;
         it.body.setLinvel({ x: v.x + dx * k, y: v.y + dy * k * .4, z: v.z + dz * k }, false);
@@ -226,6 +263,7 @@ export class Grains {
     }
     this.mesh.instanceMatrix.needsUpdate = true;
     for (const b of this.beds) { b.bed.volume = b.v; b.bed.oreVolume = b.ore; b.bed.gravelVolume = b.gravel; }
+    for (const s of this.scoops) { s.volume = s.v; s.oreVolume = s.ore; s.gravelVolume = s.gravel; }
     this.cost += (performance.now() - t0 - this.cost) * .05;   // glattet regnetid i millisekunder, for feilsøking
   }
 }

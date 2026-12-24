@@ -448,6 +448,25 @@ export class Excavator extends Machine {
     r.scale.setScalar(k);
     this.place(x, z, yaw);
   }
+  // Skuffa som fysisk beholder: modellens skuffe blir kollisjonsskall, og det som graves, blir klumper inne i den.
+  makeScoop() {
+    const p = this.rig.p, s = EXC_FIT.scale * this.k, g = p.bucket.geometry, pos = g.attributes.position; p.coupler.updateWorldMatrix(true, true);
+    const m = new THREE.Matrix4().copy(p.coupler.matrixWorld).invert().multiply(p.bucket.matrixWorld), verts = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) { T.fromBufferAttribute(pos, i).applyMatrix4(m); verts[i * 3] = T.x * s; verts[i * 3 + 1] = T.y * s; verts[i * 3 + 2] = T.z * s; }
+    this.scoop = this.w.grains.attachScoop(p.coupler, verts, Uint32Array.from(g.index.array), { x: 1, z0: .85, z1: 3.1, y0: -1.5, y1: 2.1 });
+    this.intake = { v: this.load.v, ore: this.load.ore, gravel: this.load.gravel }; this.was = { ore: this.load.ore, gravel: this.load.gravel }; this.fill.visible = false;
+  }
+  // Det som er gravd, legges inn som klumper oppå det som alt ligger i skuffa, noen få per bilde. Lasten telles fra klumpene som faktisk ligger der.
+  scoopStep() {
+    const s = this.scoop, q = this.intake, each = this.cap / 130, f = clamp(s.volume / this.cap, 0, 1); s.open = this.att > -.25;
+    for (let n = 0; n < 3 && q.v > (this.digging ? each : 1e-4); n++) {
+      const v = Math.min(each, q.v), k = v / q.v, u = Math.random(), d = .22 + .42 * f + Math.random() * .1;
+      // Bakplata i skuffa går fra (1.15, .85) til (2.15, -.15) i leddets mål. Klumpen legges et stykke ut fra den, lenger ut jo fullere skuffa er.
+      if (!this.w.grains.spawnIn(s, (Math.random() - .5) * 1.2, .85 - u + d * .707, 1.15 + u + d * .707, v, q.ore * k, q.gravel * k)) break;
+      q.ore -= q.ore * k; q.gravel -= q.gravel * k; q.v -= v;
+    }
+    const L = this.load; L.v = s.volume + q.v; L.ore = s.oreVolume + q.ore; L.gravel = s.gravelVolume + q.gravel; this.was.ore = L.ore; this.was.gravel = L.gravel;
+  }
   // Setter inn den ferdige modellen og skjuler de kodebygde delene.
   useModel(rig, src) {
     const m = this.model, F = EXC_FIT, p = rig.p; for (const c of m.children) c.visible = false;
@@ -474,6 +493,7 @@ export class Excavator extends Machine {
     // Føreren styrer selv: musa svinger og setter rekkevidden, Shift og Ctrl løfter og senker, og venstre museknapp lukker skuffa så lenge den holdes.
     // Skuffa graver når den lukkes eller dras mens tennene står i bakken. Slippes knappen, åpner den seg og massen renner ut.
     const grip = !!(inp.active && inp.dig), canDig = !full && !over; this.phase = 0;
+    if (this.rig && !this.scoop && this.w.grains) this.makeScoop();
     const reach = clamp(d, 3.6 * K, 9.4 * K);
     gx = this.x + dx / d * reach; gz = this.z + dz / d * reach;
     if (inp.active) this.rest = this.local(gx, gz);
@@ -509,6 +529,7 @@ export class Excavator extends Machine {
         if (cut > 0) t.take(i, Math.min(cut, dt * (2 + this.cap * .5) * this.hyd, room / .5625), this.load);
       });
       this.work = this.load.v - before; this.w.stats.dug += this.work;
+      if (this.scoop) { const q = this.intake; q.v += this.work; q.ore += this.load.ore - this.was.ore; q.gravel += this.load.gravel - this.was.gravel; }
       if (this.work > .001 && Math.random() < .6) this.w.nature.spray(this.tip.x, this.tip.y + .5, this.tip.z, 3, this.load, 1.1, 3);
       if (this.work > .001) { const i = t.index(this.tip.x, this.tip.z); this.w.fx?.dig(this.tip, this.tipVel, t.loose[i] < .03 && t.soil[i] <= t.rock[i], this.load.v ? this.load.ore / this.load.v : 0); }
     }
@@ -521,6 +542,7 @@ export class Excavator extends Machine {
     }
     // Massen renner ut når skuffa er åpnet forbi vannrett og ikke står nede i bakken, fortere jo mer den er åpnet.
     const out = this.digging || this.tip.y < under - .03 ? 0 : clamp((this.att - .35) / .5, 0, 1); this.open = clamp((this.att + 1.15) / 2.3, 0, 1);
+    if (this.scoop) return this.scoopStep();
     if (out > 0 && this.load.v > 0) this.w.pour(this.load, dt * this.cap * .9 * out, T.copy(this.tip).setY(this.tip.y + .1), this.tipVel, .5, .02);
   }
   after(dt) {
@@ -533,7 +555,7 @@ export class Excavator extends Machine {
     this.boom.rotation.x = -a; this.stick.rotation.x = -(b - a);
     if (this.attT == null) { const att = lerp(-1.15, 1.15, this.open); this.att = lerp(this.att ?? att, att, 1 - Math.exp(-dt * 5)); }   // hos en gjest i flerspiller følger skuffa det verten sender
     this.bucket.rotation.x = b - this.att;
-    this.fill.show(this.load, this.cap);
+    if (!this.scoop) this.fill.show(this.load, this.cap);
     this.side = this.side ?? [0, 0];
     this.wheels.forEach(w => { this.side[w.side > 0 ? 0 : 1] += w.vf * dt / 4; });
     this.rollTracks.forEach((f, i) => f(this.side[i]));
