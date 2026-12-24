@@ -478,15 +478,23 @@ export class Excavator extends Machine {
     if (inp.active && !this.digging) this.rest = this.local(gx, gz);
     const ground = t.sample(gx, gz);
     const gy = this.digging ? ground - .1 - .75 * K * Math.sin(Math.PI * this.phase) : Math.max(ground + 1.7 * K, over ? truck.rimY + 1.5 * K : -99);
-    const k = 1 - Math.exp(-dt * 7), mx = gx - this.tip.x, mz = gz - this.tip.z, m = Math.hypot(mx, mz), s = Math.min(k, 9 * dt / (m || 1));
-    this.tip.x += mx * s; this.tip.z += mz * s; this.tip.y += clamp((gy - this.tip.y) * k, -8 * dt, 8 * dt);
+    // Skuffa flyttes slik hydraulikken gjør det: overvogna svinger, armen går ut og inn, og skuffa går opp og ned, hver med sin fart.
+    // Farten bygger seg opp og bremses ned, så armen ikke rykker. Større maskiner svinger saktere.
+    const k = 1 - Math.exp(-dt * 7), ease = 1 - Math.exp(-dt * 5), slow = Math.max(1, K) ** .5;
+    const a0 = Math.atan2(this.tip.x - this.x, this.tip.z - this.z), r0 = Math.hypot(this.tip.x - this.x, this.tip.z - this.z) || 1;
+    this.swingV = lerp(this.swingV ?? 0, clamp(turn(a0, Math.atan2(gx - this.x, gz - this.z)) * 3.5, -1.15, 1.15) * this.hyd / slow, ease);
+    this.armV = lerp(this.armV ?? 0, clamp((reach - r0) * 3.5, -2.6, 2.6) * this.hyd, ease);
+    const a1 = a0 + this.swingV * dt, r1 = clamp(r0 + this.armV * dt, 3.4 * K, 9.6 * K);
+    this.tip.x = this.x + Math.sin(a1) * r1; this.tip.z = this.z + Math.cos(a1) * r1;
+    this.liftV = lerp(this.liftV ?? 0, clamp((gy - this.tip.y) * 4, -3.2, 3.2) * this.hyd, 1 - Math.exp(-dt * 8)); this.tip.y += this.liftV * dt;
     if (!this.digging) this.tip.y = Math.max(this.tip.y, t.sample(this.tip.x, this.tip.z) + .2);
     this.tipVel.set(this.tip.x - px, this.tip.y - py, this.tip.z - pz).multiplyScalar(1 / dt);
     this.work = 0;
     if (this.digging) {
-      const before = this.load.v;
+      // Skuffa fylles mens den dras gjennom massen: en full skuffe tar omtrent ett drag på halvannet sekund, ikke et øyeblikk.
+      const before = this.load.v, budget = this.cap * dt / 1.5 * this.hyd;
       t.each(this.tip.x, this.tip.z, .35 + .6 * K + this.cap * .1, (i, dist) => {
-        const room = this.cap - this.load.v; if (room <= 0) return;
+        const room = Math.min(this.cap - this.load.v, budget - (this.load.v - before)); if (room <= 0) return;
         const cut = t.heightAt(i) - this.tip.y - dist * .25;
         if (cut > 0) t.take(i, Math.min(cut, dt * (2 + this.cap * .5) * this.hyd, room / .5625), this.load);
       });
