@@ -4,7 +4,7 @@ import { HALF, clamp, lerp } from './world.js';
 import { newMix } from './terrain.js';
 import { Body, stepVehicle, GRAV } from './physics.js';
 import { Bed, pebble, vProfile } from './grains.js';
-import { loadModel, DumperRig, DozerRig } from './maskinmodeller.js';
+import { loadModel, DumperRig, DozerRig, ExcavatorRig } from './maskinmodeller.js';
 import { Masse } from './masse.js';
 import { BladeField } from './felt.js';
 const ACC = new THREE.Vector3(), UPV = new THREE.Vector3(), QB = new THREE.Quaternion();
@@ -177,23 +177,32 @@ const turn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 const READY = {};
 export async function loadMachineModels() {
   if (new URLSearchParams(globalThis.location?.search).has('kodebygd')) return [];   // ?kodebygd i adressen gir de kodebygde maskinene, for sammenligning
-  await Promise.all([['dumper', 'modeller/cat_745c.glb'], ['dozer', 'modeller/dozer_d5k2.glb']].map(async ([key, url]) => { try { READY[key] = await loadModel(url); } catch { /* fila finnes ikke her */ } }));
-  if (READY.dozer) {
+  await Promise.all([['dumper', 'modeller/cat_745c.glb'], ['dozer', 'modeller/dozer_d5k2.glb'], ['dozer1', 'modeller/dozer_d9l.glb'], ['dozer2', 'modeller/dozer_d11.glb'], ['excavator', 'modeller/grave_395.glb']].map(async ([key, url]) => { try { READY[key] = await loadModel(url); } catch { /* fila finnes ikke her */ } }));
+  for (const key of ['dozer', 'dozer1', 'dozer2']) if (READY[key]) {
     // Spillet modellen kommer fra, maler noen flater i etterkant. Her får de farge én gang: beltesko av stål og gult tak.
     const steel = mat(0x2a2c2f, .62, .7);
-    READY.dozer.scene.traverse(o => {
+    READY[key].scene.traverse(o => {
       if (/^hose_segment/.test(o.name)) o.visible = false;   // en mal som kildespillet kopierer til slanger, ikke en del av maskinen
       if (!o.isMesh) return;
       if (/^track_/.test(o.name) || /^track_/.test(o.parent?.name ?? '')) o.material = steel;
       else if (o.material.name === 'materiale6') { o.material.vertexColors = false; o.material.color.setRGB(.8, .33, .02); o.material.needsUpdate = true; }
     });
   }
+  if (READY.excavator) {
+    // Smådeler kaster ikke skygge. Det sparer mange tegnekall uten at det synes.
+    const g = READY.excavator; g.scene.updateWorldMatrix(true, true);
+    g.scene.traverse(o => { if (o.isMesh && /^(cab_|wiper|cat_shoe|cat_wheel)/.test(o.name + '|' + (o.parent?.name ?? ''))) o.castShadow = false; });
+    // Tennene: punktet på skuffa lengst fra festet, målt i festets egne mål (framover, opp). Skuffas midte brukes til å legge massen i den.
+    const inv = g.parts.coupler.matrixWorld.clone().invert(), p = g.parts.bucket.geometry.attributes.position, m = g.parts.bucket.matrixWorld.clone().premultiply(inv); let far = 0; const tooth = [0, 0], mid = [0, 0];
+    for (let i = 0; i < p.count; i++) { T.fromBufferAttribute(p, i).applyMatrix4(m); mid[0] += T.z / p.count; mid[1] += T.y / p.count; const d = Math.hypot(T.z, T.y); if (d > far) { far = d; tooth[0] = T.z; tooth[1] = T.y; } }
+    g.tooth = tooth; g.mid = mid;
+  }
   return Object.keys(READY);
 }
 function instance(key) {
   const src = READY[key]; if (!src) return null;
   const scene = src.scene.clone(true), parts = {}; scene.traverse(o => { parts[o.name] = o; });
-  return { scene, parts, rig: src.rig };
+  return { scene, parts, rig: src.rig, src };
 }
 // Dumpermodellen er en større maskin enn dumperen i spillet. Med denne skalaen og forskyvningen står for- og bakakselen der fysikken har dem.
 const DUMPER_FIT = { scale: .8, z: 1.5, axles: [[2.574, 1.12], [-.958, 1.04], [-2.77, 1.04]], r: .778, bedAt: [0, 1.2984, -2.988] };
@@ -202,7 +211,17 @@ const DUMPER_BED = vProfile({ fh: .256, rh: 1.096, fy: .192, ky: 1.06, ry: 1.28,
 // Bulldosermodellen har smalere sporvidde enn bulldoseren i spillet. Med denne skalaen står beltene der fysikken har dem, og midten av beltene i maskinens midte.
 // pivot og edge er leddet til skyvearmen og eggen på skjæret i modellens egne mål (framover, opp). bz er eggen foran maskinens midte, blade skjærbredden.
 const DOZER_FIT = { scale: 1.32, y: .12, z: .652, bz: 3.7, pivot: [.116, .503], edge: [2.306, .145], blade: 2.89, cab: [0, 3.05, -.6], rear: -2.28 };   // y løfter modellen så beltekammene står på bakken
-DOZER_FIT.R = Math.hypot(DOZER_FIT.edge[0] - DOZER_FIT.pivot[0], DOZER_FIT.edge[1] - DOZER_FIT.pivot[1]); DOZER_FIT.a0 = Math.atan2(DOZER_FIT.edge[1] - DOZER_FIT.pivot[1], DOZER_FIT.edge[0] - DOZER_FIT.pivot[0]);
+// Hver størrelse har sin egen modell: D5K2 på den minste, D9L på den mellomste og D11 på den største. Mangler en fil, brukes D5K2.
+// cav er hvor dypt skjæret buer bak eggen, top hvor høyt det er, begge i maskinens mål før størrelsen ganges inn. ownRipper: modellen har river selv.
+// dy retter høyden: så mye lå eggen på modellen over der skjæret faktisk kutter, målt i spillet.
+Object.assign(DOZER_FIT, { key: 'dozer', x: 0, cav: .435, top: 1.2, canAngle: true, dy: .28 });
+const DOZER_FITS = [DOZER_FIT,
+  { key: 'dozer1', scale: .872, x: 0, y: .064, z: -.032, pivot: [-.852, .88], edge: [4.33, .413], blade: 4.47, rear: -4.3, cav: .75, top: 1.65, ownRipper: true, dy: -.06 },
+  { key: 'dozer2', scale: .795, x: .017, y: .044, z: -.05, pivot: [-1.048, .961], edge: [5.1, .055], blade: 6.77, rear: -2.6, cav: .9, top: 2.5, dy: -.44 }];
+for (const F of DOZER_FITS) { F.bz ??= +(F.edge[0] * F.scale + F.z).toFixed(3); F.R = Math.hypot(F.edge[0] - F.pivot[0], F.edge[1] - F.pivot[1]); F.a0 = Math.atan2(F.edge[1] - F.pivot[1], F.edge[0] - F.pivot[0]); }
+const dozerFit = size => { const F = DOZER_FITS[size] ?? DOZER_FIT; return READY[F.key] ? F : DOZER_FIT; };
+// Gravemaskinmodellen (Cat 395). Med denne skalaen står beltene der fysikken har dem. Overvogna dreier om maskinens midte.
+const EXC_FIT = { scale: .817, y: .06 };
 const PAINT = mat(new THREE.Color().setRGB(.8, .33, .02), .55, .25);   // samme gule som modellene har i punktene
 // Tallene på en maskin som gjesten trenger for å tegne den og vise den i instrumentene.
 const NET = ['steer', 'tilt', 'blade', 'bladeA', 'rip', 'lift', 'open', 'phase', 'bore', 'cap', 'bladeW', 'fuel', 'tank', 'gear', 'cond', 'effort', 'slip', 'work', 'pushed'];
@@ -425,8 +444,18 @@ export class Excavator extends Machine {
     put(bk, new THREE.CylinderGeometry(.06, .06, .62, 12).rotateZ(Math.PI / 2), STEEL, 0, .1, .42);
     for (let i = -2; i <= 2; i++) prof(bk, STEEL, [[.5, -1.02], [.15, -1.16], [.5, -.93]], .11, i * .27, .005);
     this.fill = heap(bk, .5, .5); this.fill.position.set(0, -.3, .85); this.fill.rotation.x = -2.1;   // haugen buler ut av åpningen
+    const got = instance('excavator'); if (got) this.useModel(new ExcavatorRig(got), got.src);
     r.scale.setScalar(k);
     this.place(x, z, yaw);
+  }
+  // Setter inn den ferdige modellen og skjuler de kodebygde delene.
+  useModel(rig, src) {
+    const m = this.model, F = EXC_FIT, p = rig.p; for (const c of m.children) c.visible = false;
+    this.rig = rig; rig.scene.scale.setScalar(F.scale); rig.scene.position.y = F.y; m.add(rig.scene); rig.scene.updateWorldMatrix(true, true);
+    this.toothL = Math.hypot(...src.tooth) * F.scale; this.toothA = Math.atan2(src.tooth[1], src.tooth[0]);
+    const seat = p.cab_seat_sprung.getWorldPosition(new THREE.Vector3()); p.house.worldToLocal(seat); this.cabin = { obj: p.house, pos: [seat.x, seat.y + .95, seat.z + .15] };
+    // Massen i skuffa: haugen flyttes over i modellens skuffe.
+    this.fill = heap(p.coupler, .5, .5); this.fill.scale.setScalar(1.9); this.fill.position.set(0, src.mid[1], src.mid[0]); this.fillA = Math.atan2(src.tooth[1] - src.mid[1], src.tooth[0] - src.mid[0]);
   }
   rod(p, x, [z1, y1], [z2, y2]) {
     const g = new THREE.Group(), l = Math.hypot(z2 - z1, y2 - y1); g.position.set(x, y1, z1); g.rotation.x = -Math.atan2(y2 - y1, z2 - z1); p.add(g);
@@ -491,6 +520,20 @@ export class Excavator extends Machine {
     this.side = this.side ?? [0, 0];
     this.wheels.forEach(w => { this.side[w.side > 0 ? 0 : 1] += w.vf * dt / 4; });
     this.rollTracks.forEach((f, i) => f(this.side[i]));
+    if (this.rig) this.poseRig(p);
+  }
+  // Stiller modellen så tennene står i gravepunktet. psi er hvor tennene peker: 0 rett ned, pluss inn mot maskinen (krøllet), minus ut og fram (tømming).
+  poseRig(p) {
+    const rig = this.rig, s = EXC_FIT.scale, R = Math.PI / 180, psi = .17 - this.att * 1.08, L = this.toothL, hp = rig.p.house.position;
+    // Skuffeleddet ligger en skuffelengde fra tennene, mot retningen de peker. Punktet regnes om til overvognas mål.
+    let z = (Math.hypot(p.x, p.z) + L * Math.sin(psi)) / s - hp.z, y = (p.y - EXC_FIT.y + L * Math.cos(psi)) / s - hp.y;
+    const dz = z - rig.foot.z, dy = y - rig.foot.y, d = Math.hypot(dz, dy) || 1, c = clamp(d, rig.boomLen - rig.stickLen + .15, rig.boomLen + rig.stickLen - .1);
+    z = rig.foot.z + dz / d * c; y = rig.foot.y + dy / d * c;
+    const a = rig.reach(z, y) ?? { boom: 20, stick: 105 }, boom = clamp(a.boom, -45, 65), stick = clamp(a.stick, 35, 165);
+    // Skuffevinkelen som gir tennene retningen psi, når bom og stikke står som de gjør.
+    const want = Math.atan2(-Math.cos(psi), -Math.sin(psi)); let bucket = (this.toothA - want) / R + boom - (180 - stick); bucket = ((bucket + 180) % 360 + 360) % 360 - 180;
+    rig.update({ swing: this.swing, boom, stick, bucket: clamp(bucket, -40, 120), left: this.side[0] / s, right: this.side[1] / s });
+    this.fill.rotation.x = Math.PI / 2 - this.fillA;
   }
 }
 
@@ -657,7 +700,7 @@ export class Truck extends Machine {
 export class Dozer extends Machine {
   // size velger størrelsen fra DOZERS. Den største har river bak.
   constructor(w, x, z, yaw, size = 1) {
-    const { k, mass, blade, cap, type, ripper } = DOZERS[size], heavy = mass / 17000, got = instance('dozer'), rig = got && new DozerRig(got), bz = rig ? DOZER_FIT.bz : 2.85;   // modellen har skjæret lenger fram
+    const { k, mass, blade, cap, type, ripper } = DOZERS[size], heavy = mass / 17000, fit = dozerFit(size), got = instance(fit.key), rig = got && new DozerRig(got), bz = rig ? fit.bz : 2.85;   // modellen har skjæret lenger fram
     super(w, { mass, box: [2.7 * k, 2.6 * k, 4.4 * k], comH: .9 * k, clear: .5 * k, top: 3 * k });
     Object.assign(this, { name: 'Bulldoser ' + type, key: 'dozer', size, k, heavy, thirst: heavy ** .8, baseBlade: blade, ram: 3, bz: bz * k, blade: .5 * k, minBlade: -.55 * k, maxBlade: 1.3 * k, bladeA: 0, bladeW: blade, cap, grade: null, pushed: 0, bladeF: 0, relief: 0, rip: 0 });
     this.addTracks(1.15 * k, [-1.6, -.55, .55, 1.6].map(z => z * k), { freq: 3.5, zeta: .8, rest: .22 * k, fmax: 34e3 * heavy, vmax: 3.2, muF: 1.9, muL: 1.6, mark: .62 * k });   // høye beltekammer: mye grep
@@ -685,16 +728,18 @@ export class Dozer extends Machine {
     for (const s of [-1, 1]) { prof(b, DARK, [[-.2, .42], [-.2, .62], [2.6, .5], [2.6, .28]], .18, s * 1.62, .01); put(b, new THREE.CylinderGeometry(.06, .06, 1.5, 10).rotateX(1.1), ROD, s * .7, 1.1, 1.9); }
     this.guide = new THREE.Mesh(new THREE.PlaneGeometry(4, 26).rotateX(-Math.PI / 2).translate(0, 0, 13), new THREE.MeshBasicMaterial({ color: 0x3aa0ff, transparent: true, opacity: .22, depthWrite: false, side: THREE.DoubleSide }));
     this.guide.rotation.order = 'YXZ'; this.guide.visible = false; w.scene.add(this.guide);
-    if (rig) this.useModel(rig);
+    this.fit = fit; if (rig) this.useModel(rig);
     r.scale.setScalar(k);
     this.place(x, z, yaw);
   }
   // Setter inn den ferdige modellen og skjuler de kodebygde delene. Riveren beholdes, og flyttes til modellens bakende.
   useModel(rig) {
-    const m = this.model, F = DOZER_FIT; for (const c of m.children) if (c !== this.ripG) c.visible = false;
-    this.rig = rig; rig.scene.scale.setScalar(F.scale); rig.scene.position.set(0, F.y, F.z); m.add(rig.scene);
-    const cab = new THREE.Group(); cab.position.set(...F.cab); m.add(cab); this.cabin = { obj: cab, pos: [0, 0, 0] };
-    if (this.ripG) this.ripG.position.z = F.rear - .22;
+    const m = this.model, F = this.fit; for (const c of m.children) if (c !== this.ripG) c.visible = false;
+    this.rig = rig; rig.scene.scale.setScalar(F.scale); rig.scene.position.set(F.x, F.y, F.z); m.add(rig.scene);
+    // Førerplassen: målt for D5K2, ellers rett over setet i modellen.
+    let at = F.cab; if (!at) { rig.scene.updateWorldMatrix(true, true); const p = rig.p.cab_seat.getWorldPosition(new THREE.Vector3()); m.worldToLocal(p); at = [p.x, p.y + .95, p.z + .1]; }
+    const cab = new THREE.Group(); cab.position.set(...at); m.add(cab); this.cabin = { obj: cab, pos: [0, 0, 0] };
+    if (this.ripG) { this.ripG.position.z = F.rear - .22; if (F.ownRipper) this.ripG.visible = false; }
   }
   toggleGrade() { this.grade = this.grade ? null : { x: this.x, z: this.z, y: this.y, yaw: this.yaw, s: 0 }; }
   planeY(x, z) { const g = this.grade; return g.y + g.s * ((x - g.x) * Math.sin(g.yaw) + (z - g.z) * Math.cos(g.yaw)); }
@@ -703,7 +748,7 @@ export class Dozer extends Machine {
   work(dt, inp) {
     const g = this.grade, yaw = this.yaw;
     if (inp.active) {
-      this.angleV = lerp(this.angleV ?? 0, (inp.angle ?? 0) * .4, 1 - Math.exp(-dt * 7)); this.bladeA = clamp(this.bladeA + this.angleV * dt, -.44, .44);   // opptil 25 grader til hver side, rundt 23 grader i sekundet
+      this.angleV = lerp(this.angleV ?? 0, (inp.angle ?? 0) * .4, 1 - Math.exp(-dt * 7)); this.bladeA = this.rig && !this.fit.canAngle ? 0 : clamp(this.bladeA + this.angleV * dt, -.44, .44);   // opptil 25 grader til hver side, rundt 23 grader i sekundet
       if (g) { if (!g.lock) g.s = clamp(g.s + inp.lift * dt * .12, -.4, .4); if (Math.abs(this.speed) < .1 && Math.abs(inp.steer) > .1) Object.assign(g, { x: this.x, z: this.z, y: this.planeY(this.x, this.z), yaw }); }
       else { this.liftV = lerp(this.liftV ?? 0, inp.lift * .6, 1 - Math.exp(-dt * 7)); this.blade = clamp(this.blade + this.liftV * dt, this.minBlade ?? -.55, this.maxBlade ?? 1.3); }   // 60 cm i sekundet, med myk start og stopp
     }
@@ -733,7 +778,7 @@ export class Dozer extends Machine {
     const f = this.field ??= new BladeField(t, this.w.scene, this.w.detail);
     // Vinklet skjær: positiv vinkel har venstre ende bakerst, og massen glir da mot venstre og ut forbi enden.
     const yaw = this.yaw + this.bladeA;
-    f.step(dt, { x: e.x, y: e.y, z: e.z, nx: Math.sin(yaw), nz: Math.cos(yaw), rx: Math.cos(yaw), rz: -Math.sin(yaw), hw: this.bladeW / 2, top: 1.2 * (this.k ?? 1), left, speed: Math.max(0, this.speed), act: clamp(this.speed / 1.4, 0, 1), cut: cutting, cap: this.cap, R: (this.rig ? .435 : .12) * (this.k ?? 1) });
+    f.step(dt, { x: e.x, y: e.y, z: e.z, nx: Math.sin(yaw), nz: Math.cos(yaw), rx: Math.cos(yaw), rz: -Math.sin(yaw), hw: this.bladeW / 2, top: (this.rig ? this.fit.top : 1.2) * (this.k ?? 1), left, speed: Math.max(0, this.speed), act: clamp(this.speed / 1.4, 0, 1), cut: cutting, cap: this.cap, R: (this.rig ? this.fit.cav : .12) * (this.k ?? 1) });
     if ((this.odd = !this.odd)) f.draw();
     if (f.cutNow > 0) { this.w.stats.dug += f.cutNow * .15; if (Math.random() < .3) { const p = this.at((Math.random() - .5) * this.bladeW, this.bz + .75); this.w.dust(p[0], e.y + .6, p[1], 1.7); } }
     this.pushed = f.front; this.pushing = f.front > .05 && this.speed > .15;
@@ -755,9 +800,9 @@ export class Dozer extends Machine {
     this.rollTracks.forEach((f, i) => f(this.side[i]));
     if (this.rig) {
       // Modellen stilles etter fysikken: beltene etter hvor langt de har gått, og skyvearmen etter høyden på eggen.
-      const F = DOZER_FIT, s = F.scale * this.k, lift = (Math.asin(clamp((this.blade / s - F.pivot[1]) / F.R, -.95, .95)) - F.a0) * 57.2958;
+      const F = this.fit, s = F.scale * this.k, lift = (Math.asin(clamp(((this.blade - F.dy * this.k) / s - F.pivot[1]) / F.R, -.95, .95)) - F.a0) * 57.2958;
       this.rig.p.d5_blade.scale.y = this.bladeW / (F.blade * s);
-      this.rig.update({ left: -this.side[0] / s, right: -this.side[1] / s, lift, angle: this.bladeA * 57.2958, tilt: 0 });
+      this.rig.update({ left: -this.side[0] / s, right: -this.side[1] / s, lift, angle: F.canAngle ? this.bladeA * 57.2958 : 0, tilt: 0 });
     }
   }
 }

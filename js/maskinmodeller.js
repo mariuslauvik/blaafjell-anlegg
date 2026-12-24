@@ -66,3 +66,45 @@ export class DozerRig {
     this.scene.updateWorldMatrix(true, true); for (const r of this.rams) r.update();
   }
 }
+
+const DEG = Math.PI / 180;
+// bucket (grader, −40 til 120, + krøller skuffa inn mot maskinen), left og right (meter hvert belte har gått framover).
+
+export class ExcavatorRig {
+  constructor({ scene, parts: p, rig }) {
+    Object.assign(this, { scene, p, rig }); scene.updateWorldMatrix(true, true);
+    this.boomLen = p.stick.position.z; this.stickLen = p.coupler.position.z; this.foot = p.boom.position.clone();
+    // Leddstagene ved skuffa: vippa på stikka og lenka ned til festet er like lange. lug er lenkas feste på koblingen (framover, opp).
+    this.R = [p.rocker.position.z, p.rocker.position.y]; this.len = p.bucket_link.position.y; this.lug = [.083, .6562];
+    this.link0 = Math.atan2(this.stickLen + this.lug[0] - this.R[0], this.lug[1] - this.R[1] - this.len);
+    // Sylindrene måles i hvilestillingen. De regnes i overvogna, så de følger med når den svinger.
+    const ram = (a, b) => new Ram(p.house, p[a], p[b], p[a], p[b]);
+    this.rams = [ram('boom_barrel_l', 'boom_rod_l'), ram('boom_barrel_r', 'boom_rod_r'), ram('stick_barrel', 'stick_rod'), ram('bucket_barrel', 'bucket_rod')];
+    const pts = this.pts = rig.path, n = pts.length; this.acc = [0];
+    for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n]; this.acc.push(this.acc[i] + Math.hypot(b[0] - a[0], b[1] - a[1])); }
+    this.pads = rig.tracks.map(t => ({ node: p[t.node], side: t.side, phase: t.phase }));
+    this.wheels = Object.keys(p).filter(k => /^cat_wheel_[lr]_\d+$/.test(k)).map(k => { let r = 9; for (const q of pts) r = Math.min(r, Math.hypot(q[0] - p[k].position.z, q[1] - p[k].position.y)); return { node: p[k], left: k.includes('_l_'), r: Math.max(.12, r) }; });
+  }
+  // Vinklene som setter skuffeleddet i punktet (z framover, y opp), målt i overvogna. Returnerer null hvis punktet er utenfor rekkevidde.
+  reach(z, y) {
+    const dz = z - this.foot.z, dy = y - this.foot.y, d = Math.hypot(dz, dy), a = this.boomLen, b = this.stickLen; if (d > a + b || d < a - b) return null;
+    return { boom: (Math.atan2(dy, dz) + Math.acos((a * a + d * d - b * b) / (2 * a * d))) / DEG, stick: Math.acos((a * a + b * b - d * d) / (2 * a * b)) / DEG };
+  }
+  update(s) {
+    const p = this.p, len = this.acc.at(-1);
+    p.house.rotation.y = s.swing ?? 0; p.boom.rotation.x = -(s.boom ?? 20) * DEG; p.stick.rotation.x = (180 - (s.stick ?? 105)) * DEG;
+    const c = (s.bucket ?? 40) * DEG; p.coupler.rotation.x = c;
+    // Finn toppen av vippa: skjæringspunktet mellom to sirkler, på oversiden av stikka.
+    const L = [this.stickLen + this.lug[1] * Math.sin(c) + this.lug[0] * Math.cos(c), this.lug[1] * Math.cos(c) - this.lug[0] * Math.sin(c)];
+    const dz = L[0] - this.R[0], dy = L[1] - this.R[1], d = Math.hypot(dz, dy) || 1e-6, h = Math.sqrt(Math.max(0, this.len ** 2 - d * d / 4));
+    const T = [dz / 2 - dy / d * h, dy / 2 + dz / d * h], rock = Math.atan2(T[0], T[1]);
+    p.rocker.rotation.x = rock; p.bucket_link.rotation.x = Math.atan2(dz - T[0], dy - T[1]) - this.link0 - rock;
+    for (const pad of this.pads) {
+      let q = (pad.phase - ((pad.side > 0 ? s.left : s.right) ?? 0)) % len; if (q < 0) q += len; let i = 0; while (this.acc[i + 1] < q) i++;
+      const a = this.pts[i], b = this.pts[(i + 1) % this.pts.length], k = (q - this.acc[i]) / (this.acc[i + 1] - this.acc[i] || 1);
+      pad.node.position.z = a[0] + (b[0] - a[0]) * k; pad.node.position.y = a[1] + (b[1] - a[1]) * k; pad.node.rotation.set(-Math.atan2(b[1] - a[1], b[0] - a[0]), 0, 0);
+    }
+    for (const w of this.wheels) w.node.rotation.x = ((w.left ? s.left : s.right) ?? 0) / w.r;
+    this.scene.updateWorldMatrix(true, true); for (const r of this.rams) r.update();
+  }
+}
