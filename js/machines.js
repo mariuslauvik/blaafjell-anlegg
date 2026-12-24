@@ -746,7 +746,7 @@ export class Dozer extends Machine {
     const { k, mass, blade, cap, type, ripper } = DOZERS[size], heavy = mass / 17000, fit = dozerFit(size), got = instance(fit.key), rig = got && new DozerRig(got), bz = rig ? fit.bz : 2.85;   // modellen har skjæret lenger fram
     super(w, { mass, box: [2.7 * k, 2.6 * k, 4.4 * k], comH: .9 * k, clear: .5 * k, top: 3 * k });
     Object.assign(this, { name: 'Bulldoser ' + type, key: 'dozer', size, k, heavy, thirst: heavy ** .8, baseBlade: blade, ram: 3, bz: bz * k, blade: .5 * k, minBlade: -.55 * k, maxBlade: 1.3 * k, bladeA: 0, bladeW: blade, cap, grade: null, pushed: 0, bladeF: 0, relief: 0, rip: 0 });
-    this.addTracks(1.15 * k, [-1.6, -.55, .55, 1.6].map(z => z * k), { freq: 3.5, zeta: .8, rest: .22 * k, fmax: 34e3 * heavy, vmax: 3.2, muF: 1.9, muL: 1.6, mark: .62 * k });   // høye beltekammer: mye grep
+    this.addTracks(1.15 * k, [-1.6, -.55, .55, 1.6].map(z => z * k), { freq: 3.5, zeta: .8, rest: .22 * k, fmax: 34e3 * heavy, vmax: 3.2, muF: 1.9, muL: 1.6, mark: 0 });   // høye beltekammer: mye grep
     this.ball(0, 1.4 * k, .6 * k, 1.6 * k); this.ball(0, 1.4 * k, -1.2 * k, 1.6 * k);
     for (const s of [-1.3, 0, 1.3]) this.ball(s * k, .9 * k, (bz - .1) * k, .85 * k);
     const r = this.model;

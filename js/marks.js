@@ -4,7 +4,7 @@ import * as THREE from 'three';
 const MAX = 6000, LIFE = 160, STEP = .3;
 export class Marks {
   constructor(scene, terrain) {
-    this.t = terrain; this.n = 0; this.time = { value: 0 };
+    this.t = terrain; terrain.marks = this; this.n = 0; this.time = { value: 0 };
     const g = new THREE.BufferGeometry(), attr = (name, size, fill) => {
       const a = new THREE.BufferAttribute(new Float32Array(MAX * 4 * size), size).setUsage(THREE.DynamicDrawUsage);
       if (fill) for (let i = 0; i < a.count; i++) a.setXYZ(i, ...fill);
@@ -26,10 +26,16 @@ export class Marks {
     };
     const m = this.mesh = new THREE.Mesh(g, mat); m.frustumCulled = false; m.receiveShadow = true; m.renderOrder = 1; scene.add(m);
   }
+  // Fjerner sporene i de grove rutene i settet. Bakken under dem er endret, og de ville hengt i lufta.
+  wipe(cells) {
+    const P = this.attrs[0].array, K = this.attrs[2]; let any = false;
+    for (let k = 0, n = Math.min(this.n, MAX); k < n; k++) { if (!K.array[k * 12]) continue; for (let i = 0; i < 4; i++) if (cells.has(this.t.index(P[k * 12 + i * 3], P[k * 12 + i * 3 + 2]))) { for (let e = 0; e < 4; e++) K.array[k * 12 + e * 3] = 0; any = true; break; } }
+    if (any) { K.clearUpdateRanges(); K.needsUpdate = true; }
+  }
   // Kalles for hvert hjul hver gang maskinen flytter seg. w.mark er sporbredden, w.kind er 1 for belter.
   stamp(w, strength) {
     const m = w.mk ??= { on: false, has: false, x: 0, z: 0, d: 0, lx: 0, lz: 0, l: null, r: null };
-    if (!w.N) { m.on = false; return; }
+    if (!w.N || this.t.held?.(this.t.index(w.P.x, w.P.z))) { m.on = false; return; }     // ingen spor på jord som er skåret eller skjøvet
     const x = w.P.x, z = w.P.z, dx = x - m.x, dz = z - m.z, d = Math.hypot(dx, dz);
     if (!m.on || d > 2.5) { Object.assign(m, { on: true, has: false, x, z }); return; }   // nytt spor: første punkt gir bare retningen
     if (d < STEP) return;
