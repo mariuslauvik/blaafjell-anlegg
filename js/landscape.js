@@ -17,7 +17,7 @@ function groundDepth() {
   d.onBeforeCompile = s => {
     Object.assign(s.uniforms, MASK);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP=position;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;' + MASK_GLSL).replace('void main() {', 'void main() {\nif(texture2D(tMask,(vP.xz+uMask.x)*uMask.y).r>.5)discard;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;' + MASK_GLSL).replace('void main() {', 'void main() {\nif(min(min(texture2D(tMask,(vP.xz+vec2(.13,.13)+uMask.x)*uMask.y).r,texture2D(tMask,(vP.xz+vec2(-.13,.13)+uMask.x)*uMask.y).r),min(texture2D(tMask,(vP.xz+vec2(.13,-.13)+uMask.x)*uMask.y).r,texture2D(tMask,(vP.xz-.13+uMask.x)*uMask.y).r))>.5)discard;');
   };
   return d;
 }
@@ -33,7 +33,7 @@ function groundMaterial(tex) {
       .replace('#include <common>', `#include <common>\nuniform sampler2D tLum,tNrm,${PHOTO.join(',')};varying vec4 vSplat;varying vec2 vDeep;varying vec3 vP;varying vec3 vN;` + MASK_GLSL + NOISE)
       .replace('#include <color_fragment>', `
         vec2 p=vP.xz;float big=vn(p*.045),mid=vn(p*.4+7.);
-        if(texture2D(tMask,(p+uMask.x)*uMask.y).r>.5)discard;
+        if(min(min(texture2D(tMask,(p+vec2(.13,.13)+uMask.x)*uMask.y).r,texture2D(tMask,(p+vec2(-.13,.13)+uMask.x)*uMask.y).r),min(texture2D(tMask,(p+vec2(.13,-.13)+uMask.x)*uMask.y).r,texture2D(tMask,(p-.13+uMask.x)*uMask.y).r))>.5)discard;
         // Samme tekstur i to størrelser, så mønsteret ikke gjentar seg synlig.
         vec4 l=texture2D(tLum,p*.31)*.62+texture2D(tLum,p*.067+.4)*.38;
         float lr=texture2D(tLum,vec2(vP.x+vP.z,vP.y*1.4)*.2).b;
@@ -89,6 +89,54 @@ function groundMaterial(tex) {
   return m;
 }
 
+// Jorda som er skåret eller skjøvet. Samme farge og korn i flata og i klumpene som ligger på den, så de går i ett.
+export const SOIL = { uSoil: { value: new THREE.Vector3(1.75, 1.6, 1.5) } };
+export const SOIL_GLSL = `
+uniform vec3 uSoil;
+float h31(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
+float n31(vec3 p){p+=200.;vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float grit(vec3 p){return n31(p*8.)*.55+n31(p*19.+5.)*.35+n31(p*43.)*.35;}
+vec3 soilC(vec3 p,float wet,float ore,float gr){float a=n31(p*1.7),b=n31(p*7.)*.6+n31(p*23.)*.4,k=a*.55+b*.6;vec3 c=mix(vec3(.105,.052,.026),vec3(.205,.112,.060),k);
+ c=mix(c,mix(vec3(.20,.20,.19),vec3(.42,.41,.39),k),gr);c=mix(c,mix(vec3(.012,.05,.26),vec3(.04,.19,.60),k),ore);return c*uSoil*mix(1.,.52,wet);}`;
+// Materialet til det fine terrenget: spillets egen bakke der ingenting er rørt, og jord der det er jobbet. Derfor er det ingen skjøt mot gresset rundt.
+// win: arbeidsvinduet, som henter høydene fra kart som fylles hvert bilde. Ellers er det en flis som ligger i ro.
+export const FINE = { land: null, tex: null, all: [] };
+export function fineMaterial(win) {
+  const m = groundMaterial(FINE.tex), first = m.onBeforeCompile; m.photo = FINE.land.photo; m.customProgramCacheKey = () => win ? 'fin-vindu' : 'fin-flis'; m.defines = { ...FINE.land.defines };
+  m.onBeforeCompile = s => {
+    first(s); Object.assign(s.uniforms, SOIL, win ?? {});
+    const rep = (k, a, b) => { if (!s[k].includes(a)) throw new Error('fineMaterial: ' + a); s[k] = s[k].replace(a, () => b); };
+    if (win) {
+      rep('vertexShader', 'attribute vec4 splat;attribute vec2 deep;', WIN_GLSL + 'varying vec4 vFin;');
+      rep('vertexShader', '#include <beginnormal_vertex>', WIN_NORMAL);
+      rep('vertexShader', '#include <begin_vertex>\nvSplat=splat;vDeep=deep;vP=position;vN=normal;', 'vec3 transformed=vec3(wp.x,hAt(wp)-skirt,wp.y);vSplat=texture2D(tC,(wp-uB)/15.);vDeep=vec2(0.);vP=transformed;vN=objectNormal;{vec4 b=texture2D(tB,(wp-uB)/15.);float l=live(wp),k=smoothstep(.002,.02,l);vFin=vec4(max(b.g,k*(1.+smoothstep(.004,.1,l))),mix(b.ba,uLive,k),0.);}');
+      rep('fragmentShader', 'if(min(min(texture2D(tMask,(p+vec2(.13,.13)+uMask.x)*uMask.y).r,texture2D(tMask,(p+vec2(-.13,.13)+uMask.x)*uMask.y).r),min(texture2D(tMask,(p+vec2(.13,-.13)+uMask.x)*uMask.y).r,texture2D(tMask,(p-.13+uMask.x)*uMask.y).r))>.5)discard;', 'if(texture2D(tMask,(p+uMask.x)*uMask.y).r<.2)discard;');
+    } else {
+      rep('vertexShader', 'attribute vec2 deep;', 'attribute vec2 deep;attribute vec4 fin;varying vec4 vFin;'); rep('vertexShader', 'vSplat=splat;', 'vSplat=splat;vFin=fin;');
+      rep('fragmentShader', 'if(min(min(texture2D(tMask,(p+vec2(.13,.13)+uMask.x)*uMask.y).r,texture2D(tMask,(p+vec2(-.13,.13)+uMask.x)*uMask.y).r),min(texture2D(tMask,(p+vec2(.13,-.13)+uMask.x)*uMask.y).r,texture2D(tMask,(p-.13+uMask.x)*uMask.y).r))>.5)discard;', '');
+    }
+    rep('fragmentShader', 'uniform sampler2D tLum', 'varying vec4 vFin;\nuniform sampler2D tLum'); rep('fragmentShader', MASK_GLSL, MASK_GLSL + SOIL_GLSL);
+    rep('fragmentShader', 'diffuseColor.rgb=col;', `float fT=clamp(vFin.x,0.,1.),fL=clamp(vFin.x-1.,0.,1.),bare=smoothstep(.25,.6,fT+(vn(p*6.)*.6+vn(p*17.)*.4-.5)*.7*(1.-fT*.5));
+        if(bare>0.)col=mix(col,mix(soilC(vP,.8,vFin.y,vFin.z),soilC(vP,.25*(1.-fL),vFin.y,vFin.z),smoothstep(0.,.5,fL)),bare);
+        diffuseColor.rgb=col;`);
+    rep('fragmentShader', 'normal=normalize(normal+(viewMatrix*vec4(bump.x,0.,bump.y,0.)).xyz);}', `normal=normalize(normal+(viewMatrix*vec4(bump.x,0.,bump.y,0.)).xyz*(1.-bare));
+        float far=smoothstep(45.,18.,length(vViewPosition));if(bare>0.&&far>0.){vec2 e=vec2(.012,0.);float c0=grit(vP);vec3 g=vec3(grit(vP+e.xyy)-c0,grit(vP+e.yxy)-c0,grit(vP+e.yyx)-c0);
+        normal=normalize(normal-(viewMatrix*vec4(g,0.)).xyz/.012*mix(.010,.022,fL)*2.2*bare*far);diffuseColor.rgb*=mix(1.,.62+.5*smoothstep(.35,1.05,c0),bare*far);}}`);
+  };
+  FINE.all.push(m); return m;
+}
+const WIN_GLSL = 'uniform sampler2D tB,tS,tC;uniform vec2 uB,uLive;float live(vec2 w){return texture2D(tS,(w-uB)/15.).r;}float hAt(vec2 w){return texture2D(tB,(w-uB)/15.).r+live(w)+.015;}';
+const WIN_NORMAL = 'vec2 pc=clamp(position.xz,0.,15.),wp=pc+uB;float skirt=distance(pc,position.xz)>.001?.35:0.;float nE=.0625;vec3 objectNormal=normalize(vec3(hAt(wp-vec2(nE,0.))-hAt(wp+vec2(nE,0.)),2.*nE,hAt(wp-vec2(0.,nE))-hAt(wp+vec2(0.,nE))));';
+export function winDepth(win) {
+  const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  d.onBeforeCompile = s => {
+    Object.assign(s.uniforms, MASK, win);
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;' + WIN_GLSL).replace('#include <begin_vertex>', 'vec2 wq=clamp(position.xz,0.,15.)+uB;vec3 transformed=vec3(wq.x,hAt(wq),wq.y);vP=transformed;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;' + MASK_GLSL).replace('void main() {', 'void main() {\nif(texture2D(tMask,(vP.xz+uMask.x)*uMask.y).r<.2)discard;');
+  };
+  return d;
+}
+
 export class Landscape {
   constructor(scene, terrain, tex) {
     this.t = terrain;
@@ -99,7 +147,7 @@ export class Landscape {
     };
     this.attrs = [attr('position', 3), attr('normal', 3), attr('splat', 4), attr('deep', 2)];
     // Bakken deles i biter som deler data, så det som er utenfor bildet slipper å tegnes.
-    const mat = this.material = groundMaterial(tex), chunk = 40;
+    const mat = this.material = groundMaterial(tex), chunk = 40; FINE.land = mat; FINE.tex = tex;
     for (let cz = 0; cz < N - 1; cz += chunk) for (let cx = 0; cx < N - 1; cx += chunk) {
       const idx = new Uint32Array(chunk * chunk * 6); let k = 0;
       for (let z = cz; z < cz + chunk; z++) for (let x = cx; x < cx + chunk; x++) {

@@ -18,7 +18,7 @@ import { Builds } from './builds.js';
 import { Person } from './person.js';
 import { Net } from './net.js';
 import { Others } from './others.js';
-import { Detail } from './felt.js';
+import { Detail, stats as jordStats } from './jord.js';
 
 const $ = s => document.querySelector(s);
 const kr = n => Math.round(n).toLocaleString('nb-NO') + ' kr';
@@ -823,7 +823,7 @@ fresh.onclick = async () => {
   if (fresh.dataset.sure) { await clearGame(); location.reload(); } else { fresh.dataset.sure = 1; fresh.textContent = 'Slett alt og begynn på nytt?'; }
 };
 $('#touch').hidden = matchMedia('(any-pointer: fine)').matches;
-window.blaafjell = { net, others, world, progress, terrain, cam, camera, step, render, keys, mouse, select, moveCamera, scene, debris, nature, detail: () => detail, drawHud, drawMarks, renderer, post, sound, feel, syncFleet, snapshot, restore, setClock: v => { clockT = v; } };   // for feilsøking i konsollen
+window.blaafjell = { jordStats, land, net, others, world, progress, terrain, cam, camera, step, render, keys, mouse, select, moveCamera, scene, debris, nature, detail: () => detail, drawHud, drawMarks, renderer, post, sound, feel, syncFleet, snapshot, restore, setClock: v => { clockT = v; } };   // for feilsøking i konsollen
 // ?bli=kode i adressen kobler rett til en vert, og ?vert=kode starter som vert med den koden.
 { const q = new URLSearchParams(location.search); if (q.get('bli')) mpJoin(q.get('bli')); else if (q.get('vert')) mpHost(q.get('vert')); }
 requestAnimationFrame(frame);

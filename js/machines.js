@@ -6,7 +6,7 @@ import { Body, stepVehicle, GRAV } from './physics.js';
 import { Bed, pebble, vProfile } from './grains.js';
 import { loadModel, DumperRig, DozerRig, ExcavatorRig } from './maskinmodeller.js';
 import { Masse } from './masse.js';
-import { BladeField } from './felt.js';
+import { BladeField } from './jord.js';
 const ACC = new THREE.Vector3(), UPV = new THREE.Vector3(), QB = new THREE.Quaternion();
 import { EXCAVATORS, TRUCKS, DOZERS, LOADERS } from './sizes.js';
 export { TRUCKS };
@@ -817,8 +817,8 @@ export class Dozer extends Machine {
     // Vinklet skjær: positiv vinkel har venstre ende bakerst, og massen glir da mot venstre og ut forbi enden.
     const yaw = this.yaw + this.bladeA;
     f.step(dt, { x: e.x, y: e.y, z: e.z, nx: Math.sin(yaw), nz: Math.cos(yaw), rx: Math.cos(yaw), rz: -Math.sin(yaw), hw: this.bladeW / 2, top: (this.rig ? this.fit.top : 1.2) * (this.k ?? 1), left, speed: Math.max(0, this.speed), act: clamp(this.speed / 1.4, 0, 1), cut: cutting, cap: this.cap, R: (this.rig ? this.fit.cav : .12) * (this.k ?? 1) });
-    if ((this.odd = !this.odd)) f.draw();
-    if (f.cutNow > 0) { this.w.stats.dug += f.cutNow * .15; if (Math.random() < .3) { const p = this.at((Math.random() - .5) * this.bladeW, this.bz + .75); this.w.dust(p[0], e.y + .6, p[1], 1.7); } }
+    f.draw();
+    if (f.cutNow > 0) { this.w.stats.dug += f.cutNow * .15; if (Math.random() < .3) { const p = this.at((Math.random() - .5) * this.bladeW, this.bz + .75); this.w.dust(p[0], e.y + 1.5, p[1], 1.5); } }
     this.pushed = f.front; this.pushing = f.front > .05 && this.speed > .15;
     if (f.front > .02 || f.deep > 0) this.bladeF = Math.min(9e4 * (this.heavy ?? 1), f.front * 5e3 + f.deep * 8e4);
   }
