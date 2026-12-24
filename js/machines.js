@@ -741,7 +741,7 @@ export class Dozer extends Machine {
       const cut = t.heightAt(i) - (e.y + lx * left + (lz - this.bz) * ahead);
       if (cut > .01) { const got = Math.min(cut, t.loose[i] + (full ? 0 : dt)); if (got > 0) t.take(i, got, mix); deep = Math.max(deep, cut - got); }   // løs masse følger med, fast grunn må skrapes
     });
-    const yaw = this.yaw + this.bladeA, blade = { x: e.x, y: e.y, z: e.z, nx: Math.sin(yaw), nz: Math.cos(yaw), rx: Math.cos(yaw), rz: -Math.sin(yaw), hw, top: 1.2 * (this.k ?? 1), left };
+    const yaw = this.yaw + this.bladeA, blade = { x: e.x, y: e.y, z: e.z, nx: Math.sin(yaw), nz: Math.cos(yaw), rx: Math.cos(yaw), rz: -Math.sin(yaw), hw, top: 1.2 * (this.k ?? 1), left, speed: Math.max(0, this.speed), act: clamp(this.speed / 1.4, 0, 1) };   // act: hvor mye massen er i bevegelse, fra 0 til 1
     if (mix.v > 0) {
       this.w.stats.dug += mix.v * .15;
       if (Math.random() < .3) { const p = this.at((Math.random() - .5) * this.bladeW, this.bz + .75); this.w.dust(p[0], e.y + .6, p[1], 1.7); }

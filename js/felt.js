@@ -5,13 +5,15 @@
 import * as THREE from 'three';
 import { soilTexture } from './masse.js';
 
-const CELL = .125, NF = 112, COUNT = NF * NF, FA = CELL * CELL, TAN = Math.tan(36 * Math.PI / 180) * CELL, SHARDS = 7000;
+const CELL = .125, NF = 112, COUNT = NF * NF, FA = CELL * CELL, TAN = Math.tan(36 * Math.PI / 180) * CELL, SHARDS = 4200;
 const M = new THREE.Matrix4(), V = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), E = new THREE.Euler(), C = new THREE.Color();
 const hash = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
 
 export class BladeField {
   constructor(terrain, scene, area) {
-    Object.assign(this, { t: terrain, area, h: new Float32Array(COUNT), ore: new Float32Array(COUNT), gr: new Float32Array(COUNT), g: new Float32Array(COUNT), ox: 1e9, oz: 1e9, tick: 0, dirty: false, awake: false, total: 0, front: 0 });
+    Object.assign(this, { t: terrain, area, h: new Float32Array(COUNT), ore: new Float32Array(COUNT), gr: new Float32Array(COUNT), g: new Float32Array(COUNT), ox: 1e9, oz: 1e9, tick: 0, dirty: false, awake: false, total: 0, front: 0,
+      // Steinene er egne biter som følger massen: de skyves, velter over toppen og raser ned sidene.
+      px: new Float32Array(SHARDS), pz: new Float32Array(SHARDS), pa: new Float32Array(SHARDS), pt: new Float32Array(SHARDS), live: new Uint8Array(SHARDS), pool: new Int32Array(512), pooled: 0 });
     const geo = new THREE.PlaneGeometry(1, 1, NF, NF).rotateX(-Math.PI / 2), p = geo.attributes.position, uv = geo.attributes.uv;
     for (let j = 0; j <= NF; j++) for (let i = 0; i <= NF; i++) { const k = j * (NF + 1) + i; p.setXYZ(k, i * CELL, 0, j * CELL); uv.setXY(k, i * CELL * .8, j * CELL * .8); }
     geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3), 3));
@@ -67,7 +69,7 @@ export class BladeField {
       if (h[i] < 1e-5) continue; const x = this.ox + (i % NF + .5) * CELL, z = this.oz + ((i / NF | 0) + .5) * CELL, d = D(x, z), l = L(x, z);
       if (Math.abs(l) <= b.hw && d < .05 && d > -.8) {
         const edge = Math.max(b.y + l * b.left, g[i]), over = Math.min(h[i], g[i] + h[i] - edge);
-        if (over > 1e-5) { const j = this.cell(x + b.nx * (.14 - d), z + b.nz * (.14 - d)); h[i] -= over; if (j < 0) this.toTerrain(x, z, over * FA, ore[i], gr[i]); else this.put(j, over, ore[i], gr[i]); any = true; }
+        if (over > 1e-5) { const fwd = .14 + .4 * hash(i + this.tick, d) - d, j = this.cell(x + b.nx * fwd, z + b.nz * fwd); h[i] -= over; if (j < 0) this.toTerrain(x, z, over * FA, ore[i], gr[i]); else this.put(j, over, ore[i], gr[i]); any = true; }
       }
       if (far && h[i] > 0 && (d > 5.5 || d < -1.6 || Math.abs(l) > b.hw + 2.4)) { this.commit(i); any = true; }   // langt fra skjæret: massen er lagt igjen og blir terreng
     }
@@ -75,20 +77,53 @@ export class BladeField {
     for (let pass = 0; pass < 2; pass++) for (let q = 0; q < COUNT; q++) {
       const i = pass ? COUNT - 1 - q : q, hi = h[i]; if (hi < 1e-5) continue;
       const ix = i % NF, iz = i / NF | 0, top = g[i] + hi, x = this.ox + (ix + .5) * CELL, z = this.oz + (iz + .5) * CELL, d = D(x, z), l = L(x, z);
-      const wall = d >= 0 && d < CELL * 1.6 && Math.abs(l) <= b.hw && top < b.y + l * b.left + b.top;
-      let best = TAN, to = -1, dx = 0, dz = 0;
+      const edge = b.y + l * b.left + b.top, wall = d >= 0 && d < CELL * 1.6 && Math.abs(l) <= b.hw && top < edge;
+      // Masse i bevegelse er løsere enn masse i ro: foran et skjær i fart raser den ved slakere vinkel, så haugen velter fram og flyter ut.
+      const near = d > -.3 && d < 2.6 && Math.abs(l) < b.hw + 1.6, lim = near ? TAN * (1 - .4 * b.act) : TAN;
+      // Endene på skjæret er bøyd framover og holder massen inne det første stykket. Det som ligger lenger fram, renner fritt ut til sidene.
+      const wing = d >= 0 && d < .45 && Math.abs(l) <= b.hw && top < edge;
+      let best = lim, to = -1, dx = 0, dz = 0;
       for (let k = 0; k < 4; k++) {
         const ax = k === 0 ? 1 : k === 1 ? -1 : 0, az = k === 2 ? 1 : k === 3 ? -1 : 0, jx = ix + ax, jz = iz + az;
         if (wall && D(x + ax * CELL, z + az * CELL) < 0) continue;
+        if (wing && Math.abs(L(x + ax * CELL, z + az * CELL)) > b.hw) continue;
         const drop = jx < 0 || jz < 0 || jx >= NF || jz >= NF ? top - this.t.sample(x + ax * CELL, z + az * CELL) : top - g[jz * NF + jx] - h[jz * NF + jx];
         if (drop > best) { best = drop; to = k; dx = ax; dz = az; }
       }
       if (to < 0) continue;
-      const dh = Math.min(hi, (best - TAN) * .45 + 1e-5), jx = ix + dx, jz = iz + dz; h[i] = hi - dh; any = true;
+      const dh = Math.min(hi, (best - lim) * .45 + 1e-5), jx = ix + dx, jz = iz + dz; h[i] = hi - dh; any = true;
       if (jx < 0 || jz < 0 || jx >= NF || jz >= NF) this.toTerrain(x + dx * CELL, z + dz * CELL, dh * FA, ore[i], gr[i]); else this.put(jz * NF + jx, dh, ore[i], gr[i]);
     }
     for (let i = 0; i < COUNT; i++) { if (h[i] <= 0) continue; total += h[i]; const x = this.ox + (i % NF + .5) * CELL, z = this.oz + ((i / NF | 0) + .5) * CELL, d = D(x, z); if (d >= -.1 && d < 2.2 && Math.abs(L(x, z)) <= b.hw + .4) front += h[i]; }
     this.total = total * FA; this.front = front * FA; this.awake = any; if (any || moved) this.dirty = true;
+    this.stones(dt, b, D, L);
+  }
+  // Steinene flyttes med massen. Foran stålet skyves de fram og velter over haugen, i skråninger ruller de nedover, og blir de begravd eller havner utenfor, dukker de opp igjen der det er masse.
+  stones(dt, b, D, L) {
+    const { h, g, px, pz, pa, pt, live } = this; let pooled = 0;
+    for (let i = (this.tick * 37) % 13; i < COUNT; i += 13) if (h[i] > .03 && pooled < 512) this.pool[pooled++] = i;
+    this.pooled = pooled; if (!pooled) { if (this.alive) { live.fill(0); this.alive = 0; this.dirty = true; } return; }
+    let alive = 0;
+    for (let k = 0; k < SHARDS; k++) {
+      let i = live[k] ? this.cell(px[k], pz[k]) : -1;
+      if (i < 0 || h[i] < .012 || (pt[k] -= dt) < 0) {
+        // ny plass: en tilfeldig rute med masse, oftest nær skjæret der det skjer mest
+        const c = this.pool[(hash(k, this.tick) * pooled) | 0]; if (h[c] < .012) { live[k] = 0; continue; }
+        px[k] = this.ox + (c % NF + hash(k, 1 + this.tick)) * CELL; pz[k] = this.oz + ((c / NF | 0) + hash(k + 3, this.tick)) * CELL; pt[k] = 4 + hash(k, 9) * 10; live[k] = 1; i = c;
+      }
+      alive++;
+      const d = D(px[k], pz[k]), l = L(px[k], pz[k]);
+      if (Math.abs(l) <= b.hw && d < .12 && d > -.8) { const f = .12 + .45 * hash(k, this.tick) - d; px[k] += b.nx * f; pz[k] += b.nz * f; pa[k] += 2 + hash(k, 5) * 3; continue; }   // skjøvet av stålet: velter fram over haugen
+      // nedover skråninga, fortere jo brattere, og urolig der massen er i bevegelse
+      const ix = i % NF, iz = i / NF | 0, s0 = g[i] + h[i];
+      const gx = (ix + 1 < NF ? g[i + 1] + h[i + 1] : s0) - (ix > 0 ? g[i - 1] + h[i - 1] : s0), gz = (iz + 1 < NF ? g[i + NF] + h[i + NF] : s0) - (iz > 0 ? g[i - NF] + h[i - NF] : s0);
+      const slope = Math.hypot(gx, gz) / (2 * CELL), stir = d > -.3 && d < 2.4 && Math.abs(l) < b.hw + 1.4 ? b.act : 0;
+      if (slope > .45 || stir > .05) {
+        const v = Math.max(0, slope - .45) * 1.6 + stir * .5, inv = 1 / (Math.hypot(gx, gz) || 1), jx = (hash(k, this.tick * 3) - .5) * stir * .6, jz = (hash(k + 7, this.tick * 3) - .5) * stir * .6;
+        px[k] += (-gx * inv * v + b.nx * stir * b.speed * .55 + jx) * dt; pz[k] += (-gz * inv * v + b.nz * stir * b.speed * .55 + jz) * dt; pa[k] += (v + stir) * dt * 6;
+      }
+    }
+    if (alive || this.alive) this.dirty = true; this.alive = alive;
   }
   draw() {
     if (!this.dirty) return; this.dirty = false;
@@ -105,14 +140,12 @@ export class BladeField {
     const idx = this.idx;   // også rutene rundt haugen tegnes, så kanten skrår ned i bakken
     for (let j = 0; j < NF; j++) for (let i = 0; i < NF; i++) { const a = j * row + i, b = a + 1, c = a + row, d = c + 1; if (!has[a] && !has[b] && !has[c] && !has[d]) continue; idx[t++] = a; idx[t++] = c; idx[t++] = b; idx[t++] = b; idx[t++] = c; idx[t++] = d; }
     geo.index.needsUpdate = true; geo.setDrawRange(0, t); this.mesh.visible = t > 0; p.needsUpdate = col.needsUpdate = true; if (t) geo.computeVertexNormals();
-    // Flakene ligger fast i verden, så de står stille når feltet flyttes. Tettheten følger tykkelsen: tett på haugen, spredt i kanten.
-    for (let i = 0; i < COUNT && n < SHARDS; i++) {
-      const hi = h[i]; if (hi < .015) continue; const ix = i % NF, iz = i / NF | 0, wx = Math.round(this.ox / CELL) + ix, wz = Math.round(this.oz / CELL) + iz, r = hash(wx, wz);
-      if (r > Math.min(.62, .12 + hi * 1.6)) continue;
-      const big = hash(wx + 9, wz + 3), s = big > .93 ? .1 + big * .1 : .025 + hash(wx + 5, wz) * .05, o = this.ore[i], shade = .7 + .6 * hash(wx, wz + 7);
-      E.set(hash(wx, wz + 1) * .7 - .35, r * 40, hash(wx + 2, wz) * .7 - .35);
-      this.shards.setMatrixAt(n, M.compose(V.set((ix + hash(wx + 1, wz)) * CELL, g[i] + hi + s * .15, (iz + hash(wx, wz + 2)) * CELL), Q.setFromEuler(E), S.setScalar(s)));
-      this.shards.setColorAt(n++, hash(wx + 4, wz + 4) < o ? C.setRGB(.06 * shade, .22 * shade, .8 * shade) : C.setRGB(.5 * shade, .22 * shade, .11 * shade));
+    for (let k = 0; k < SHARDS; k++) {
+      if (!this.live[k]) continue; const i = this.cell(this.px[k], this.pz[k]); if (i < 0 || h[i] < .012) continue;
+      const big = hash(k, 2), s = big > .93 ? .09 + big * .1 : .022 + hash(k, 4) * .05, shade = .7 + .6 * hash(k, 6), a = this.pa[k];
+      E.set(Math.sin(a) * .9, a * 1.7, Math.cos(a * .8) * .9);
+      this.shards.setMatrixAt(n, M.compose(V.set(this.px[k] - this.ox, g[i] + h[i] + s * .2, this.pz[k] - this.oz), Q.setFromEuler(E), S.setScalar(s)));
+      this.shards.setColorAt(n++, hash(k, 8) < this.ore[i] ? C.setRGB(.06 * shade, .22 * shade, .8 * shade) : C.setRGB(.5 * shade, .22 * shade, .11 * shade));
     }
     this.shards.count = n; this.shards.instanceMatrix.needsUpdate = true; if (this.shards.instanceColor) this.shards.instanceColor.needsUpdate = true;
   }
