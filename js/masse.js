@@ -194,7 +194,7 @@ export class Masse {
 }
 
 // Jordtekstur laget av støy i flere størrelser: gir både fargeflekker og kornete overflate.
-function soilTexture() {
+export function soilTexture() {
   const S = 256, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), img = g.createImageData(S, S);
   const hsh = (x, y, s) => { const v = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
   const noise = (x, y, f, s) => { x *= f; y *= f; const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, w = (a, b) => hsh(((ix + a) % f + f) % f, ((iy + b) % f + f) % f, s), sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy); return (w(0, 0) * (1 - sx) + w(1, 0) * sx) * (1 - sy) + (w(0, 1) * (1 - sx) + w(1, 1) * sx) * sy; };

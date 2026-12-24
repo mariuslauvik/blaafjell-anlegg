@@ -6,6 +6,7 @@ import { Body, stepVehicle, GRAV } from './physics.js';
 import { Bed, pebble, vProfile } from './grains.js';
 import { loadModel, DumperRig, DozerRig } from './maskinmodeller.js';
 import { Masse } from './masse.js';
+import { BladeField } from './felt.js';
 const ACC = new THREE.Vector3(), UPV = new THREE.Vector3(), QB = new THREE.Quaternion();
 import { EXCAVATORS, TRUCKS, DOZERS, LOADERS } from './sizes.js';
 export { TRUCKS };
@@ -712,7 +713,7 @@ export class Dozer extends Machine {
     this.guide.visible = !!g && inp.active;
     if (g) { this.guide.position.set(this.x, this.planeY(this.x, this.z) + .08, this.z); this.guide.rotation.set(-Math.atan(g.s * Math.cos(yaw - g.yaw)), yaw, 0); this.guide.scale.x = this.bladeW / 4; }
     this.pushed = 0; const was = this.bladeF; this.bladeF = 0;
-    if (this.speed > .05 || (was > 0 && inp.thr > .3)) this.plow(dt);
+    this.plow(dt, this.speed > .05 || (was > 0 && inp.thr > .3));
     if (this.ripG) this.ripWork(dt, inp);
   }
   // Riveren holdes nede med mellomrom. Mens maskinen kjører framover, løsner tennene opptil 45 cm fast grunn i en stripe bak den.
@@ -726,24 +727,28 @@ export class Dozer extends Machine {
     if (this.ripped > 0 && Math.random() < .35) this.w.dust(x + (Math.random() - .5) * 2, t.sample(x, z) + .3, z + (Math.random() - .5) * 2, 1.5);
   }
   // Skjæret kutter alt over eggen og legger massen rett foran, så haugen bygger seg opp i selve terrenget.
-  plow(dt) {
+  plow(dt, cutting) {
     const t = this.w.t, mix = newMix(), hw = this.bladeW / 2, e = this.point(0, this.blade, this.bz, new THREE.Vector3());
     const left = this.body.dir(C.set(1, 0, 0), C).y, ahead = this.fwd.y; let deep = 0;
+    // Massen som skyves, ligger i et fint felt foran stålet, ikke i terrenget. Der holder skjæret den igjen, og den renner bare ut forbi endene.
+    const f = this.field ??= new BladeField(t, this.w.scene, .5625), full = f.front > this.cap * 1.6;   // overfylt skjær kutter ikke mer fast grunn
     // Vinklet skjær: positiv vinkel har venstre ende bakerst, og massen glir da mot venstre og ut forbi enden.
     const skew = Math.tan(this.bladeA), reach = Math.cos(this.bladeA);
-    t.each(e.x, e.z, hw + 1, (i, d, x, z) => {
+    if (cutting) t.each(e.x, e.z, hw + 1, (i, d, x, z) => {
       const [lx, lz] = this.local(x, z);
       const bz = lz + lx * skew;   // avstand framover, målt fra det vinklede skjæret
-      if (Math.abs(lx) > hw * reach || bz < this.bz - .55 || bz > this.bz + .6 || mix.v > this.cap) return;
+      if (Math.abs(lx) > hw * reach || bz < this.bz - .55 || bz > this.bz + .6) return;
       const cut = t.heightAt(i) - (e.y + lx * left + (lz - this.bz) * ahead);
-      if (cut > .01) { const got = Math.min(cut, t.loose[i] + dt); t.take(i, got, mix); deep = Math.max(deep, cut - got); }   // løs masse følger med, fast grunn må skrapes
+      if (cut > .01) { const got = Math.min(cut, t.loose[i] + (full ? 0 : dt)); if (got > 0) t.take(i, got, mix); deep = Math.max(deep, cut - got); }   // løs masse følger med, fast grunn må skrapes
     });
-    if (!mix.v) return;
-    this.pushed = mix.v; this.bladeF = Math.min(1.2e5 * (this.heavy ?? 1), mix.v * 2.4e4 + deep * 2e5); this.w.stats.dug += mix.v * .15;
-    if (Math.random() < .5) { const p = this.at((Math.random() - .5) * this.bladeW, this.bz + .75); this.w.nature.spray(p[0], e.y + .7, p[1], 2, mix, .5, 1.5); this.w.dust(p[0], e.y + .6, p[1], 1.7); }
-    const n = Math.max(3, Math.round(this.bladeW / 1.1)), part = mix.v / n;
-    for (let k = 0; k < n; k++) { const lx = (k / (n - 1) - .5) * (this.bladeW - 1.2) * reach, p = this.at(lx + skew * 1.2, this.bz + 1.3 - lx * skew); t.drop(p[0], p[1], .85, mix, part * 1.001); }
-    if (mix.v > 0) { const p = this.at(skew * 1.2, this.bz + 1.3); t.drop(p[0], p[1], 1, mix, mix.v); }
+    const yaw = this.yaw + this.bladeA, blade = { x: e.x, y: e.y, z: e.z, nx: Math.sin(yaw), nz: Math.cos(yaw), rx: Math.cos(yaw), rz: -Math.sin(yaw), hw, top: 1.2 * (this.k ?? 1), left };
+    if (mix.v > 0) {
+      this.w.stats.dug += mix.v * .15;
+      if (Math.random() < .3) { const p = this.at((Math.random() - .5) * this.bladeW, this.bz + .75); this.w.dust(p[0], e.y + .6, p[1], 1.7); }
+      f.spread(mix, blade);
+    }
+    f.step(dt, blade); if ((this.odd = !this.odd)) f.draw();
+    this.pushed = f.front; if (f.front > .02 || deep > 0) this.bladeF = Math.min(1.2e5 * (this.heavy ?? 1), f.front * 2.4e4 + deep * 2e5);
   }
   // Massen foran skjæret holder igjen.
   forces(h) {

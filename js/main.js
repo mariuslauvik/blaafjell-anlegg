@@ -131,6 +131,7 @@ function removeMachine(m) {
   if (active === m) { person.place(m.x, m.z, m.yaw); person.root.visible = true; active = person; cam.dist = 7; cam.cab = false; }
   if (m.bed) debris.detachBed(m.bed);
   debris.bins = debris.bins.filter(x => x !== m);
+  if (m.field) { m.field.commitAll(); scene.remove(m.field.mesh); }
   if (m.guide) scene.remove(m.guide);
   scene.remove(m.root); world.machines.splice(world.machines.indexOf(m), 1);
 }
@@ -623,7 +624,9 @@ function restore(o) {
   const taken = new Set();
   o.machines.forEach((s, i) => { const m = world.machines.find(x => s.uid != null && x.uid === s.uid) ?? world.machines.find(x => x.key === s.key && !taken.has(x)) ?? (s.key ? null : world.machines[i]); if (m) { taken.add(m); m.restore(s); } });
 }
-addEventListener('pagehide', store); document.addEventListener('visibilitychange', () => { if (document.hidden) store(); });
+// Massen som ligger foran et skjær, skrives tilbake til terrenget før spillet lagres ved avslutning, så den er med i lagringen.
+const flush = () => { for (const m of world.machines) m.field?.commitAll(); dirtySave = true; return store(); };
+addEventListener('pagehide', flush); document.addEventListener('visibilitychange', () => { if (document.hidden) store(); });
 window.claude?.hot?.snapshot?.(() => { store(); return {}; });
 
 /* ---------- Spill-løkka ---------- */
