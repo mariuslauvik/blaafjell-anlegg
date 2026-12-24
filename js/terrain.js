@@ -123,7 +123,7 @@ export class Terrain {
     const want = clamp((load - 45e3) / 150e3, 0, 1) * .32 * (1 - .65 * this.gravel[i]), dh = Math.min((want - this.rut[i]) * amount, .02);
     if (dh < .0015) return;
     const mix = newMix(), deep = this.rut[i] + dh; this.take(i, dh, mix);
-    const ore = mix.v ? mix.ore / mix.v : 0, gr = mix.v ? mix.gravel / mix.v : 0, out = (mix.v * .45 + mix.ore * .55) / AREA / 4;
+    const ore = mix.v ? mix.ore / mix.v : 0, gr = mix.v ? mix.gravel / mix.v : 0, out = mix.v / AREA / 4;   // alt som trykkes ned i sporet, kommer opp igjen langs kantene
     for (const off of [1, -1, N, -N]) { const k = i + off; if (k >= 0 && k < COUNT && !this.locked(k)) this.add(k, out, ore, gr); }
     this.rut[i] = deep; this.pack[i] = 1;
   }
@@ -134,8 +134,8 @@ export class Terrain {
     if (d <= 0) return;
     this.pack[i] = p;
     if (this.loose[i] > .02) {
-      // Løs masse presses sammen under vekten (opptil en fjerdedel), og noe skvises ut til sidene og blir liggende som en voll langs sporet.
-      const l = this.loose[i], out = l * .14 * d; this.loose[i] = l * (1 - .3 * d) - out;
+      // Løs masse skvises ut til sidene under vekten og blir liggende som en voll langs sporet. Ingenting forsvinner: volumet er det samme før og etter.
+      const l = this.loose[i], out = l * .3 * d; this.loose[i] = l - out;
       for (const off of [1, -1, N, -N]) { const k = i + off; if (k >= 0 && k < COUNT && !this.locked(k)) this.add(k, out / 4, this.ore[i], this.gravel[i]); else this.loose[i] += out / 4; }
     }
     else this.grass[i] = Math.max(0, this.grass[i] - d * .6);
