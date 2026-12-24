@@ -60,7 +60,8 @@ export function stepVehicle(v, h, t) {
     const raw = len; len = w.len = Math.max(len, w.min);
     P.copy(A).addScaledVector(up, -(len + w.r));
     t.normal(P.x, P.z, w.n);
-    let N = w.k * (w.rest - len) - w.c * B.velAt(P, vp).dot(w.n);
+    // prog gjør fjæra stivere jo mer den trykkes sammen: myk for en tom maskin, men full last slår ikke i bunn.
+    const x = w.rest - len; let N = w.k * x * (1 + (w.prog ?? 0) * (x / w.rest) ** 2) - w.c * B.velAt(P, vp).dot(w.n);
     if (raw < w.min) N += w.k * 3 * Math.min(.3, w.min - raw);            // fjæra har slått i bunn
     N = clamp(N, 0, w.maxN);
     if (!N) continue;

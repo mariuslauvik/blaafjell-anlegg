@@ -149,7 +149,7 @@ function applyUpgrades() {
   for (const m of world.machines) {
     if (m.key === 'excavator' || m.key === 'loader') { m.cap = m.baseCap * pct('bucket'); m.bucket.scale.setScalar(1 + progress.level.bucket * .08); }
     if (m.key === 'excavator') m.hyd = pct('hydraulics');
-    if (m.key === 'truck') { m.setCap(10 * m.capK * pct('bed')); m.fmaxAll = 105e3 * m.heavy * progress.value('engine') / 100; m.vtop = 9.5 * (1 + progress.level.engine * .04); }   // motoren gir først og fremst kraft i bakker
+    if (m.key === 'truck') { m.setCap(10 * m.capK * pct('bed')); m.fmaxAll = 8.08 * m.baseMass * progress.value('engine') / 100; m.vtop = 9.5 * (1 + progress.level.engine * .04); }   // motoren gir først og fremst kraft i bakker
     if (m.key === 'dozer') m.bladeW = m.baseBlade * pct('blade');
     const full = m.fuel >= m.tank - .5; m.tank = progress.value('tank') * (m.key === 'truck' ? 1.4 : 1) * (m.k ?? 1) ** 2; if (full) m.fuel = m.tank;   // større maskin, større tank
   }

@@ -120,7 +120,7 @@ export class Terrain {
   // Grus bærer bedre enn jord. Massen som trykkes ut, legger seg som en voll på hver side, og resten er pakket sammen.
   wear(i, load, amount) {
     if (this.locked(i) || this.loose[i] > .06 || this.soil[i] <= this.rock[i]) return;
-    const want = clamp((load - 35e3) / 115e3, 0, 1) * .32 * (1 - .65 * this.gravel[i]), dh = Math.min((want - this.rut[i]) * amount, .02);
+    const want = clamp((load - 45e3) / 150e3, 0, 1) * .32 * (1 - .65 * this.gravel[i]), dh = Math.min((want - this.rut[i]) * amount, .02);
     if (dh < .0015) return;
     const mix = newMix(), deep = this.rut[i] + dh; this.take(i, dh, mix);
     const ore = mix.v ? mix.ore / mix.v : 0, gr = mix.v ? mix.gravel / mix.v : 0, out = (mix.v * .45 + mix.ore * .55) / AREA / 4;

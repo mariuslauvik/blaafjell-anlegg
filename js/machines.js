@@ -495,17 +495,17 @@ export class Truck extends Machine {
   // Rammestyrt dumper: drift på alle seks hjul, brede lavtrykksdekk og et ledd midt på som styrer.
   // size velger størrelsen fra TRUCKS. Modellen tegnes i grunnstørrelsen og forstørres, mens fysikken får de virkelige målene.
   constructor(w, x, z, yaw, size = 0) {
-    const { k, capK, heavy, type } = TRUCKS[size];
-    super(w, { mass: 13000 * heavy, box: [2.6 * k, 2.4 * k, 7.6 * k], comH: 1.0 * k, clear: .7 * k, top: 3.4 * k });
-    Object.assign(this, { name: 'Dumper ' + type, key: 'truck', size, k, capK, heavy, thirst: heavy ** .8, cap: 10, tilt: 0, fmaxAll: 105e3 * heavy, vtop: 9.5, gravelQueue: 0 });
-    // Stiv fjæring med lang vandring og høy bæreevne, så full last ikke legger understellet i bakken.
+    const { k, capK, heavy, type, mass } = TRUCKS[size];
+    super(w, { mass, box: [2.6 * k, 2.4 * k, 7.6 * k], comH: 1.0 * k, clear: .7 * k, top: 3.4 * k });
+    Object.assign(this, { name: 'Dumper ' + type, key: 'truck', size, k, capK, heavy, thirst: heavy ** .8, cap: 10, tilt: 0, fmaxAll: 8.08 * mass, vtop: 9.5, gravelQueue: 0 });
+    // Myk fjæring med lang vandring: en tom dumper skal gynge over humper, ikke sprette. Bæreevnen er høy, så full last ikke legger understellet i bakken.
     // Finnes den ferdige modellen, står akslene der modellen har dem. Ellers som på den kodebygde.
     const got = instance('dumper'), rig = got && new DumperRig(got);
-    const o = { n: 6, freq: 3, zeta: .6, rest: .4 * k, fmax: 17500, vmax: 13, muL: 1.15, maxK: 10 }, m = this.model, R = rig ? DUMPER_FIT.r : .76, HINGE = 1.2;
+    const o = { n: 6, freq: 1.7, zeta: .6, rest: .4 * k, fmax: 17500, vmax: 13, muL: 1.15, maxK: 10 }, m = this.model, R = rig ? DUMPER_FIT.r : .76, HINGE = 1.2;
     const f = this.frontG = new THREE.Group(); f.position.z = HINGE; m.add(f);
     this.vis = [];
     for (const [i, [z, hx]] of (rig ? DUMPER_FIT.axles : [[2.55, 1.15], [-1.35, 1.15], [-2.75, 1.15]]).entries()) for (const s of [1, -1]) {
-      const steers = !i, wh = this.addWheel(s * hx * k, z * k, R * k, { ...o, steers }); wh.mark = .6 * k; wh.float = .45;   // brede dekk synker lite i løs masse
+      const steers = !i, wh = this.addWheel(s * hx * k, z * k, R * k, { ...o, steers }); wh.mark = .6 * k; wh.float = .45; wh.prog = 1.5;   // brede dekk synker lite i løs masse
       this.vis.push([wh, steers ? wheel(f, R, .6, s * hx, R, z - HINGE) : wheel(m, R, .6, s * hx, R, z)]);
     }
     this.ball(0, 1.8 * k, 2.9 * k, 1.5 * k); this.ball(0, 1.7 * k, 0, 1.45 * k); this.ball(0, 1.7 * k, -2.6 * k, 1.45 * k);
@@ -770,11 +770,11 @@ export class Loader extends Machine {
     const { k, mass, cap, type } = LOADERS[size], heavy = mass / 16000;
     super(w, { mass, box: [2.7 * k, 2.6 * k, 6.2 * k], comH: 1.05 * k, clear: .6 * k, top: 3.4 * k });
     Object.assign(this, { name: 'Hjullaster ' + type, key: 'loader', size, k, heavy, thirst: heavy ** .8, baseCap: cap, cap, lift: .15, open: 0, vtop: 7, work: 0 });
-    const o = { n: 4, freq: 3, zeta: .65, rest: .32 * k, fmax: 30e3 * heavy, vmax: 7, muL: 1.15, maxK: 8 }, m = this.model, R = .82, HINGE = .2;
+    const o = { n: 4, freq: 1.6, zeta: .65, rest: .45 * k, fmax: 30e3 * heavy, vmax: 7, muL: 1.15, maxK: 8 }, m = this.model, R = .82, HINGE = .2;
     const f = this.frontG = new THREE.Group(); f.position.z = HINGE; m.add(f);
     this.vis = [];
     for (const [z, steers] of [[1.6, true], [-1.6, false]]) for (const s of [1, -1]) {
-      const wh = this.addWheel(s * 1.12 * k, z * k, R * k, { ...o, steers }); wh.mark = .62 * k; wh.float = .5;
+      const wh = this.addWheel(s * 1.12 * k, z * k, R * k, { ...o, steers }); wh.mark = .62 * k; wh.float = .5; wh.prog = 1.5;
       this.vis.push([wh, steers ? wheel(f, R, .62, s * 1.12, R, z - HINGE) : wheel(m, R, .62, s * 1.12, R, z)]);
     }
     this.ball(0, 1.7 * k, 1.5 * k, 1.4 * k); this.ball(0, 1.7 * k, -1.4 * k, 1.45 * k);

@@ -8,7 +8,8 @@ export const EXCAVATORS = [
   { type: '70 t', k: 1.5, mass: 70000, cap: 6.5 },
 ];
 // Dumperne: capK er hvor mye mer kassa tar enn de 10 m³ på den minste, heavy hvor mye tyngre og sterkere maskinen er.
-export const TRUCKS = [{ type: 'A25', k: 1, capK: 1, heavy: 1 }, { type: 'A40', k: 1.15, capK: 1.8, heavy: 1.65 }, { type: 'A60', k: 1.3, capK: 2.8, heavy: 2.4 }];
+// mass er egenvekten i kilo, omtrent som virkelige leddumpere i de klassene. heavy styrer bare drivstofforbruket.
+export const TRUCKS = [{ type: 'A25', k: 1, capK: 1, heavy: 1, mass: 21500 }, { type: 'A40', k: 1.15, capK: 1.8, heavy: 1.65, mass: 30000 }, { type: 'A60', k: 1.3, capK: 2.8, heavy: 2.4, mass: 44000 }];
 export const DOZERS = [
   { type: 'D4', k: .85, mass: 10000, blade: 3, cap: 3 },
   { type: 'D6', k: 1, mass: 17000, blade: 4, cap: 5 },
