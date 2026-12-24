@@ -181,7 +181,9 @@ function onFoot() {
 }
 addEventListener('keydown', e => {
   if (e.ctrlKey && ['KeyS', 'KeyA', 'KeyD', 'KeyE', 'KeyQ'].includes(e.code)) e.preventDefault();   // Ctrl senker gravearmen, så nettleserens snarveier med kjøretastene stoppes
-  if (document.body.classList.contains('intro') || e.metaKey || e.ctrlKey) return;
+  // Ctrl er selv en styretast (senker gravearmen), og kjøretastene skal virke mens den holdes. Andre snarveier med Ctrl går til nettleseren.
+  if (e.code === 'ControlLeft' || e.code === 'ControlRight') { if (!document.body.classList.contains('intro')) keys.add(e.code); return; }
+  if (document.body.classList.contains('intro') || e.metaKey || (e.ctrlKey && !['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'].includes(e.code))) return;
   if (e.code === 'Escape') { if (e.repeat) return; if (!$('#shop').hidden || !$('#jobs').hidden || !$('#dealer').hidden) { toggleShop(false); toggleJobs(false); toggleDealer(false); } else togglePause(); return; }
   if (paused) return;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
