@@ -728,28 +728,16 @@ export class Dozer extends Machine {
   }
   // Skjæret kutter alt over eggen og legger massen rett foran, så haugen bygger seg opp i selve terrenget.
   plow(dt, cutting) {
-    const t = this.w.t, mix = newMix(), hw = this.bladeW / 2, e = this.point(0, this.blade, this.bz, new THREE.Vector3());
-    const left = this.body.dir(C.set(1, 0, 0), C).y, ahead = this.fwd.y; let deep = 0;
-    // Massen som skyves, ligger i et fint felt foran stålet, ikke i terrenget. Der holder skjæret den igjen, og den renner bare ut forbi endene.
-    const f = this.field ??= new BladeField(t, this.w.scene, .5625), full = f.front > this.cap * 2.5;   // overfylt skjær kutter ikke mer fast grunn
+    const t = this.w.t, e = this.point(0, this.blade, this.bz, new THREE.Vector3()), left = this.body.dir(C.set(1, 0, 0), C).y;
+    // Skjæret arbeider i et fint felt: det kutter fast grunn, skyver massen foran seg og etterlater en jevn renne. Formen blir liggende når maskinen drar videre.
+    const f = this.field ??= new BladeField(t, this.w.scene, this.w.detail);
     // Vinklet skjær: positiv vinkel har venstre ende bakerst, og massen glir da mot venstre og ut forbi enden.
-    const skew = Math.tan(this.bladeA), reach = Math.cos(this.bladeA);
-    if (cutting) t.each(e.x, e.z, hw + 1, (i, d, x, z) => {
-      const [lx, lz] = this.local(x, z);
-      const bz = lz + lx * skew;   // avstand framover, målt fra det vinklede skjæret
-      if (Math.abs(lx) > hw * reach || bz < this.bz - .55 || bz > this.bz + .6) return;
-      const cut = t.heightAt(i) - (e.y + lx * left + (lz - this.bz) * ahead);
-      if (cut > .01) { const got = Math.min(cut, t.loose[i] + (full ? 0 : dt)); if (got > 0) t.take(i, got, mix); deep = Math.max(deep, cut - got); }   // løs masse følger med, fast grunn må skrapes
-    });
-    const yaw = this.yaw + this.bladeA, blade = { x: e.x, y: e.y, z: e.z, nx: Math.sin(yaw), nz: Math.cos(yaw), rx: Math.cos(yaw), rz: -Math.sin(yaw), hw, top: 1.2 * (this.k ?? 1), left, speed: Math.max(0, this.speed), act: clamp(this.speed / 1.4, 0, 1) };   // act: hvor mye massen er i bevegelse, fra 0 til 1
-    if (mix.v > 0) {
-      this.w.stats.dug += mix.v * .15;
-      if (Math.random() < .3) { const p = this.at((Math.random() - .5) * this.bladeW, this.bz + .75); this.w.dust(p[0], e.y + .6, p[1], 1.7); }
-      f.spread(mix, blade);
-    }
-    f.step(dt, blade); if ((this.odd = !this.odd)) f.draw();
-    this.pushed = f.front; this.pushing = f.front > .05 && this.speed > .15;   // pushing: skjæret arbeider akkurat nå, til lyd og risting
-    if (f.front > .02 || deep > 0) this.bladeF = Math.min(9e4 * (this.heavy ?? 1), f.front * 5e3 + deep * 8e4);   // rundt 9 kN per kubikkmeter løs masse som skyves
+    const yaw = this.yaw + this.bladeA;
+    f.step(dt, { x: e.x, y: e.y, z: e.z, nx: Math.sin(yaw), nz: Math.cos(yaw), rx: Math.cos(yaw), rz: -Math.sin(yaw), hw: this.bladeW / 2, top: 1.2 * (this.k ?? 1), left, speed: Math.max(0, this.speed), act: clamp(this.speed / 1.4, 0, 1), cut: cutting, cap: this.cap });
+    if ((this.odd = !this.odd)) f.draw();
+    if (f.cutNow > 0) { this.w.stats.dug += f.cutNow * .15; if (Math.random() < .3) { const p = this.at((Math.random() - .5) * this.bladeW, this.bz + .75); this.w.dust(p[0], e.y + .6, p[1], 1.7); } }
+    this.pushed = f.front; this.pushing = f.front > .05 && this.speed > .15;
+    if (f.front > .02 || f.deep > 0) this.bladeF = Math.min(9e4 * (this.heavy ?? 1), f.front * 5e3 + f.deep * 8e4);
   }
   // Massen foran skjæret holder igjen.
   forces(h) {
