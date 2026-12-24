@@ -703,9 +703,9 @@ export class Dozer extends Machine {
   work(dt, inp) {
     const g = this.grade, yaw = this.yaw;
     if (inp.active) {
-      this.angleV = lerp(this.angleV ?? 0, (inp.angle ?? 0) * .22, 1 - Math.exp(-dt * 5)); this.bladeA = clamp(this.bladeA + this.angleV * dt, -.44, .44);   // opptil 25 grader til hver side, rundt 13 grader i sekundet
+      this.angleV = lerp(this.angleV ?? 0, (inp.angle ?? 0) * .4, 1 - Math.exp(-dt * 7)); this.bladeA = clamp(this.bladeA + this.angleV * dt, -.44, .44);   // opptil 25 grader til hver side, rundt 23 grader i sekundet
       if (g) { if (!g.lock) g.s = clamp(g.s + inp.lift * dt * .12, -.4, .4); if (Math.abs(this.speed) < .1 && Math.abs(inp.steer) > .1) Object.assign(g, { x: this.x, z: this.z, y: this.planeY(this.x, this.z), yaw }); }
-      else { this.liftV = lerp(this.liftV ?? 0, inp.lift * .28, 1 - Math.exp(-dt * 5)); this.blade = clamp(this.blade + this.liftV * dt, this.minBlade ?? -.55, this.maxBlade ?? 1.3); }   // 28 cm i sekundet, med myk start og stopp
+      else { this.liftV = lerp(this.liftV ?? 0, inp.lift * .6, 1 - Math.exp(-dt * 7)); this.blade = clamp(this.blade + this.liftV * dt, this.minBlade ?? -.55, this.maxBlade ?? 1.3); }   // 60 cm i sekundet, med myk start og stopp
     }
     if (g) { this.point(0, 0, this.bz, C); // Står maskinen fast i for dypt kutt, løftes skjæret litt til den får tak igjen.
       this.relief = clamp(this.relief + (this.bladeF > 0 && inp.thr > .3 && this.speed < .6 ? dt * .35 : -dt * .12), 0, .8);
