@@ -9,6 +9,7 @@ import { pour } from './terrain.js';
 await RAPIER.init();
 const MAX = 3200, K = 6, M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), V = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), L = new THREE.Vector3(), MOVE = new THREE.Matrix4();
 const E = new THREE.Euler();
+export const TUNE = { top: 4, speed: 3, drop: .005 }; let TOP = 4;   // toppen på lasten i en skuffe: hvor godt den følger stålet, hvor fort skuffa må gå før det drysser, og hvor stor del som løsner per bilde
 const JOLT = 1.5;   // fartsendring i m/s på ett bilde som river lasten løs
 const HIDE = new THREE.Matrix4().makeScale(0, 0, 0), COL = new THREE.Color(), rnd = () => Math.random() - .5;
 // En liten, kantete stein. Den samme formen brukes for alle korn, med ulik størrelse, vridning og farge.
@@ -186,7 +187,7 @@ export class Grains {
     this.mesh.count = Math.max(n, this.shown ?? 0) * K; this.shown = n; this.mesh.instanceMatrix.needsUpdate = true;
   }
   update(dt) {
-    const t = this.w.t, lim = HALF - 1, t0 = performance.now(), h = Math.max(dt, 1e-3);
+    const t = this.w.t, lim = HALF - 1, t0 = performance.now(), h = Math.max(dt, 1e-3); TOP = TUNE.top;
     for (const b of this.beds) {
       const m = b.group.matrixWorld; m.decompose(V, Q, S);
       // Er dumperen flyttet eller vridd i ett rykk (rettet opp eller lastet inn), flyttes lasten med i stedet for å bli slengt ut.
@@ -214,7 +215,7 @@ export class Grains {
         if (s.jump) for (const it of this.items) if (it.bed === s && !it.frozen) { const p = it.body.translation(); L.set(p.x, p.y, p.z).applyMatrix4(s.move); it.body.setTranslation(L, true); it.body.setLinvel({ x: 0, y: 0, z: 0 }, true); }
         s.vel.set(0, 0, 0); s.move.identity();
       } else s.vel.copy(V).sub(L.setFromMatrixPosition(s.last)).divideScalar(h);
-      s.was.copy(s.vel); s.fresh = false;
+      s.jolt = s.vel.distanceTo(s.was); s.was.copy(s.vel); s.fresh = false;
       s.body.setNextKinematicTranslation(V); s.body.setNextKinematicRotation(Q);
       s.loose = s.open; s.last.copy(m); s.lastQ.copy(Q); s.inv.copy(m).invert(); s.v = s.ore = s.gravel = 0;
     }
@@ -222,6 +223,7 @@ export class Grains {
     for (const it of this.items) {
       const b = it.frozen; if (!b) continue;
       if (b.loose) { this.thaw(it, b.was); continue; }
+      if (it.top && b.scoop && b.vel.lengthSq() > TUNE.speed * TUNE.speed && Math.random() < TUNE.drop) { this.thaw(it, b.was); it.calm = -.8; continue; }   // svinger armen fort, løsner noen klumper fra toppen og drysser av
       L.copy(it.lp).applyMatrix4(b.last); Q.copy(b.lastQ).multiply(it.lq);
       if (b.jump) { it.body.setTranslation(L, false); it.body.setRotation(Q, false); }
       it.body.setNextKinematicTranslation(L); it.body.setNextKinematicRotation(Q);
@@ -247,7 +249,7 @@ export class Grains {
       }
       if (b?.scoop && !it.frozen) {
         // Massen i skuffa følger stålet den ligger mot, slik fuktig jord gjør, så den ikke skvetter ut når armen svinger. Åpnes skuffa, slipper den taket.
-        L.set(p.x, p.y, p.z).applyMatrix4(b.move); const v = it.body.linvel(), ux = (L.x - p.x) / h, uy = (L.y - p.y) / h, uz = (L.z - p.z) / h, k = Math.min(1, (b.loose ? 1.5 : 9) * dt), dx = ux - v.x, dy = uy - v.y, dz = uz - v.z;
+        L.set(p.x, p.y, p.z).applyMatrix4(b.move); const v = it.body.linvel(), ux = (L.x - p.x) / h, uy = (L.y - p.y) / h, uz = (L.z - p.z) / h, k = Math.min(1, (b.loose ? 1.5 : it.calm < 0 ? .6 : it.top ? TOP : 9) * dt), dx = ux - v.x, dy = uy - v.y, dz = uz - v.z;
         it.body.setLinvel({ x: v.x + dx * k, y: v.y + dy * k * .5, z: v.z + dz * k }, false);
         it.calm = dx * dx + dy * dy + dz * dz < .12 ? (it.calm ?? 0) + dt : 0;
         if (it.calm > .45 && !b.loose) this.freeze(it, b);

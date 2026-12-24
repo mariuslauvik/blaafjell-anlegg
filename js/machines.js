@@ -460,9 +460,11 @@ export class Excavator extends Machine {
   scoopStep() {
     const s = this.scoop, q = this.intake, each = this.cap / 130, f = clamp(s.volume / this.cap, 0, 1); s.open = this.att > -.25;
     for (let n = 0; n < 3 && q.v > (this.digging ? each : 1e-4); n++) {
-      const v = Math.min(each, q.v), k = v / q.v, u = Math.random(), d = .22 + .42 * f + Math.random() * .1;
+      // Den siste tredelen legges midt i skuffa og lenger ut, så lasten får en topp over kanten. De klumpene ligger løst og kan drysse av.
+      const top = f > .62, v = Math.min(each, q.v), k = v / q.v, u = top ? .3 + Math.random() * .4 : Math.random(), d = top ? .48 + (f - .62) * .7 + Math.random() * .1 : .22 + .42 * f + Math.random() * .1;
       // Bakplata i skuffa går fra (1.15, .85) til (2.15, -.15) i leddets mål. Klumpen legges et stykke ut fra den, lenger ut jo fullere skuffa er.
-      if (!this.w.grains.spawnIn(s, (Math.random() - .5) * 1.2, .85 - u + d * .707, 1.15 + u + d * .707, v, q.ore * k, q.gravel * k)) break;
+      const it = this.w.grains.spawnIn(s, (Math.random() - .5) * (top ? .7 : 1.2), .85 - u + d * .707, 1.15 + u + d * .707, v, q.ore * k, q.gravel * k); if (!it) break;
+      it.top = top;
       q.ore -= q.ore * k; q.gravel -= q.gravel * k; q.v -= v;
     }
     const L = this.load; L.v = s.volume + q.v; L.ore = s.oreVolume + q.ore; L.gravel = s.gravelVolume + q.gravel; this.was.ore = L.ore; this.was.gravel = L.gravel;
