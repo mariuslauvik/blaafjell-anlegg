@@ -353,7 +353,7 @@ function drawFleet() {
 $('#fleet').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { select(+b.dataset.i); canvas.focus(); } });
 const HELP = {
   person: [['W A S D', 'gå'], ['Shift', 'løp'], ['Enter', 'sett deg inn'], ['K', 'legg dynamitt'], ['L', 'spreng']],
-  excavator: [['W A S D', 'kjør'], ['Mus', 'sikt'], ['Venstre museknapp', 'hold for å grave og holde lasten, slipp for å tømme'], ['Shift', 'løft armen'], ['Ctrl', 'senk armen']],
+  excavator: [['W A S D', 'kjør'], ['Mus', 'sving og rekkevidde'], ['Ctrl', 'senk skuffa'], ['Shift', 'løft skuffa'], ['Venstre museknapp', 'hold for å lukke skuffa og grave, slipp for å åpne og tømme']],
   truck: [['W A S D', 'kjør'], ['Mellomrom', 'tipp'], ['F', 'fyll grus ved lageret']],
   dozer: [['W A S D', 'kjør'], ['Q E', 'skjær ned og opp'], ['Z C', 'vinkle skjæret'], ['G', 'autonivå']],
   roller: [['W A S D', 'kjør og pakk veien']],
