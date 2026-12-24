@@ -505,7 +505,7 @@ export class Excavator extends Machine {
     const gy = Math.max(this.y + this.hRel, over ? truck.rimY + 1.5 * K : -99);
     // Skuffevinkelen går med jevn fart mot lukket eller åpen. Ingen fører i maskinen: den blir stående.
     const att0 = this.att ?? -1.15; this.attT = grip ? -1.15 : inp.active ? .95 : att0;
-    this.att = att0 + clamp(this.attT - att0, -1.5 * this.hyd * dt, 1.5 * this.hyd * dt);
+    this.att = att0 + clamp(this.attT - att0, -1.3 * this.hyd * dt, .9 * this.hyd * dt);   // åpner roligere enn den lukker, så lasten sklir ut i stedet for å kastes
     // Skuffa flyttes slik hydraulikken gjør det: overvogna svinger, armen går ut og inn, og skuffa går opp og ned, hver med sin fart.
     // Farten bygger seg opp og bremses ned, så armen ikke rykker. Større maskiner svinger saktere.
     const k = 1 - Math.exp(-dt * 7), ease = 1 - Math.exp(-dt * 5), slow = Math.max(1, K) ** .5;
@@ -566,8 +566,9 @@ export class Excavator extends Machine {
   // Stiller modellen så tennene står i gravepunktet. psi er hvor tennene peker: 0 rett ned, pluss inn mot maskinen (krøllet), minus ut og fram (tømming).
   poseRig(p) {
     const rig = this.rig, s = EXC_FIT.scale, R = Math.PI / 180, psi = .17 - this.att * 1.08, L = this.toothL, hp = rig.p.house.position;
-    // Skuffeleddet ligger en skuffelengde fra tennene, mot retningen de peker. Punktet regnes om til overvognas mål.
-    let z = (Math.hypot(p.x, p.z) + L * Math.sin(psi)) / s - hp.z, y = (p.y - EXC_FIT.y + L * Math.cos(psi)) / s - hp.y;
+    // Skuffeleddet står en skuffelengde rett over gravepunktet og blir stående der når skuffa krølles eller åpnes. Skuffa dreier om leddet, slik en ekte skuffe gjør.
+    // (Før dreide den om tennene. Da flyttet hele armen seg et par meter hver gang skuffa åpnet, og lasten ble slengt av gårde.)
+    let z = Math.hypot(p.x, p.z) / s - hp.z, y = (p.y - EXC_FIT.y + L) / s - hp.y;
     const dz = z - rig.foot.z, dy = y - rig.foot.y, d = Math.hypot(dz, dy) || 1, c = clamp(d, rig.boomLen - rig.stickLen + .15, rig.boomLen + rig.stickLen - .1);
     z = rig.foot.z + dz / d * c; y = rig.foot.y + dy / d * c;
     const a = rig.reach(z, y) ?? { boom: 20, stick: 105 }, boom = clamp(a.boom, -45, 65), stick = clamp(a.stick, 35, 165);
