@@ -510,8 +510,10 @@ export class Excavator extends Machine {
     // Farten bygger seg opp og bremses ned, så armen ikke rykker. Større maskiner svinger saktere.
     const k = 1 - Math.exp(-dt * 7), ease = 1 - Math.exp(-dt * 5), slow = Math.max(1, K) ** .5;
     const a0 = Math.atan2(this.tip.x - this.x, this.tip.z - this.z), r0 = Math.hypot(this.tip.x - this.x, this.tip.z - this.z) || 1;
-    this.swingV = lerp(this.swingV ?? 0, clamp(turn(a0, Math.atan2(gx - this.x, gz - this.z)) * 3.5, -1.15, 1.15) * this.hyd / slow, ease);
-    this.armV = lerp(this.armV ?? 0, clamp((reach - r0) * 3.5, -2.6, 2.6) * this.hyd, ease);
+    // Mens skuffa tømmes, går sving og arm rolig, slik en fører gjør det. Ellers kastes lasten bortover i stedet for å falle ned.
+    const pour = inp.active && !inp.dig && this.load.v > .02 ? .25 : 1;
+    this.swingV = lerp(this.swingV ?? 0, clamp(turn(a0, Math.atan2(gx - this.x, gz - this.z)) * 3.5, -1.15, 1.15) * this.hyd / slow * pour, pour < 1 ? 1 - Math.exp(-dt * 12) : ease);
+    this.armV = lerp(this.armV ?? 0, clamp((reach - r0) * 3.5, -2.6, 2.6) * this.hyd * pour, pour < 1 ? 1 - Math.exp(-dt * 12) : ease);
     const a1 = a0 + this.swingV * dt, r1 = clamp(r0 + this.armV * dt, 3.4 * K, 9.6 * K);
     this.tip.x = this.x + Math.sin(a1) * r1; this.tip.z = this.z + Math.cos(a1) * r1;
     this.liftV = lerp(this.liftV ?? 0, clamp((gy - this.tip.y) * 4, -3.2, 3.2) * this.hyd, 1 - Math.exp(-dt * 8)); this.tip.y += this.liftV * dt;

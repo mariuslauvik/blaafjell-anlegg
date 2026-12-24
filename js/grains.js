@@ -250,7 +250,14 @@ export class Grains {
       if (b?.scoop && !it.frozen) {
         // Massen i skuffa følger stålet den ligger mot, slik fuktig jord gjør, så den ikke skvetter ut når armen svinger. Åpnes skuffa, slipper den taket.
         L.set(p.x, p.y, p.z).applyMatrix4(b.move); const v = it.body.linvel(), ux = (L.x - p.x) / h, uy = (L.y - p.y) / h, uz = (L.z - p.z) / h, k = b.loose ? 0 : Math.min(1, (it.calm < 0 ? .6 : it.top ? TOP : 9) * dt), dx = ux - v.x, dy = uy - v.y, dz = uz - v.z;
-        it.body.setLinvel({ x: v.x + dx * k, y: v.y + dy * k * .5, z: v.z + dz * k }, false);
+        let nx = v.x + dx * k, ny = v.y + dy * k * .5, nz = v.z + dz * k;
+        if (b.loose) {
+          // Når lasten slipper taket, ligger klumpene tett og dytter på hverandre. Uten grenser spretter de ut til alle kanter.
+          // Så lenge de er i skuffa, får de ikke fart oppover, og ikke mer enn et rolig sig sidelengs i forhold til skuffa. Nedover faller de fritt.
+          const rx = nx - b.vel.x, rz = nz - b.vel.z, r = Math.hypot(rx, rz), lim = 1.3; if (r > lim) { nx = b.vel.x + rx / r * lim; nz = b.vel.z + rz / r * lim; }
+          ny = Math.min(ny, Math.max(.25, b.vel.y));
+        }
+        it.body.setLinvel({ x: nx, y: ny, z: nz }, false);
         it.calm = dx * dx + dy * dy + dz * dz < .12 ? (it.calm ?? 0) + dt : 0;
         if (it.calm > .45 && !b.loose) this.freeze(it, b);
       } else if (b && !it.frozen) {
