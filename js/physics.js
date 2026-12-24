@@ -54,7 +54,7 @@ export function stepVehicle(v, h, t) {
     let len = w.len; const un = Math.max(.3, up.dot(w.n));
     for (let k = 0; k < 2; k++) {
       const d = len + w.r, x = A.x - up.x * d, z = A.z - up.z * d;
-      len = ((A.x - x) * w.n.x + (A.y - t.sample(x, z)) * w.n.y + (A.z - z) * w.n.z) / un - w.r;
+      len = ((A.x - x) * w.n.x + (A.y - t.top(x, z)) * w.n.y + (A.z - z) * w.n.z) / un - w.r;
     }
     if (len >= w.rest) { w.len = w.rest; w.n.set(0, 1, 0); continue; }   // hjulet henger i lufta
     const raw = len; len = w.len = Math.max(len, w.min);
@@ -100,7 +100,7 @@ export function stepVehicle(v, h, t) {
   // Skroget tar nedi når hjulene ikke rekker bakken.
   let hit = false;
   for (const hp of v.hull) {
-    B.toWorld(hp, P); const pen = t.sample(P.x, P.z) - P.y;
+    B.toWorld(hp, P); const pen = t.top(P.x, P.z) - P.y;
     if (pen <= 0) continue;
     hit = true; t.normal(P.x, P.z, nn); B.velAt(P, vp);
     const vn = vp.dot(nn), N = clamp(v.hullK * pen - v.hullC * vn, 0, B.mass * GRAV * 1.5);

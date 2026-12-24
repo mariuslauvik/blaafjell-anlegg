@@ -132,7 +132,7 @@ function removeMachine(m) {
   if (active === m) { person.place(m.x, m.z, m.yaw); person.root.visible = true; active = person; cam.dist = 7; cam.cab = false; }
   if (m.bed) debris.detachBed(m.bed);
   debris.bins = debris.bins.filter(x => x !== m);
-  if (m.field) { m.field.commitAll(); scene.remove(m.field.mesh); }
+  if (m.field) { m.field.commitAll(); m.field.dispose(); }
   if (m.guide) scene.remove(m.guide);
   scene.remove(m.root); world.machines.splice(world.machines.indexOf(m), 1);
 }
@@ -583,7 +583,7 @@ function drawMap() {
 /* ---------- Lagring ---------- */
 function snapshot() {
   syncConds();
-  return { version: 2, terrain: terrain.save(), nature: nature.save(), stats: { ...world.stats }, machines: world.machines.map(m => m.save()),
+  return { version: 2, terrain: terrain.save(), detail: world.detail?.save(), nature: nature.save(), stats: { ...world.stats }, machines: world.machines.map(m => m.save()),
     progress: { money: progress.money, step: progress.step, plotDone: progress.plotDone, level: { ...progress.level }, xp: progress.xp, clock: clockT, v2: true, v3: true, v4: true, v5: true, v6: true, fleet: progress.fleet.map(u => ({ ...u })), nextUid: progress.nextUid, loan: progress.loan, project: progress.project, sites: progress.sites.map(s => ({ ...s })), done: progress.done, day: progress.day, t: progress.t, goals: { ...progress.goals }, rank: progress.rank, streak: progress.streak, job: progress.job && { ...progress.job }, offers: progress.offers.map(o => ({ ...o })) } };
 }
 // En gjest lagrer aldri: verdenen er vertens.
@@ -625,7 +625,7 @@ function restore(o) {
   const newMap = ['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('nyttkart');
   const home = new Map(world.machines.map(m => [m, [m.x, m.z, m.yaw]]));
   if (newMap) { for (const st of progress.sites) Object.assign(st, { stage: 0, gravel: 0, ore: 0, t: 0, tier: 0 }); progress.project = -1; progress.plotDone = false; }
-  else { terrain.load(o.terrain); nature.load(o.nature); }
+  if (newMap) world.detail?.clear(); else { terrain.load(o.terrain); nature.load(o.nature); world.detail?.load(o.detail); }
   land.update(landChanged); nature.drawCrystals();
   // Hver maskin finner tilstanden sin på nummeret. Eldre lagringer har bare typen, og de aller eldste bare rekkefølgen.
   const taken = new Set();
@@ -643,7 +643,7 @@ window.claude?.hot?.snapshot?.(() => { store(); return {}; });
 /* ---------- Spill-løkka ---------- */
 let siteNow = 0, slow = 0, saveIn = 15, time = 0;
 // Fint terreng som blir liggende der det er jobbet. Når det grove terrenget endrer seg under det, tegnes det fine på nytt.
-world.detail = new Detail(terrain, scene);
+world.detail = new Detail(terrain, scene); terrain.fine = (x, z) => world.detail.under(x, z);
 function landChanged(i, h) { nature.cellChanged(i, h); world.detail.coarseChanged(i); }
 /* ---------- Flerspiller ---------- */
 let fleetSig = '';
@@ -821,7 +821,7 @@ fresh.onclick = async () => {
   if (fresh.dataset.sure) { await clearGame(); location.reload(); } else { fresh.dataset.sure = 1; fresh.textContent = 'Slett alt og begynn på nytt?'; }
 };
 $('#touch').hidden = matchMedia('(any-pointer: fine)').matches;
-window.blaafjell = { net, others, world, progress, terrain, cam, camera, step, render, keys, mouse, select, moveCamera, scene, debris, nature, detail: () => detail, drawHud, drawMarks, renderer, post, sound, feel, setClock: v => { clockT = v; } };   // for feilsøking i konsollen
+window.blaafjell = { net, others, world, progress, terrain, cam, camera, step, render, keys, mouse, select, moveCamera, scene, debris, nature, detail: () => detail, drawHud, drawMarks, renderer, post, sound, feel, syncFleet, snapshot, restore, setClock: v => { clockT = v; } };   // for feilsøking i konsollen
 // ?bli=kode i adressen kobler rett til en vert, og ?vert=kode starter som vert med den koden.
 { const q = new URLSearchParams(location.search); if (q.get('bli')) mpJoin(q.get('bli')); else if (q.get('vert')) mpHost(q.get('vert')); }
 requestAnimationFrame(frame);

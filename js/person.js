@@ -26,7 +26,7 @@ export class Person {
       if (h > -.9 && h - this.y < 1.1) { this.x = nx; this.z = nz; }
       const turn = Math.atan2(Math.sin(Math.atan2(dx, dz) - this.yaw), Math.cos(Math.atan2(dx, dz) - this.yaw)); this.yaw += turn * Math.min(1, dt * 12);
     }
-    const ground = this.w.t.sample(this.x, this.z); this.y += (ground - this.y) * Math.min(1, dt * 14);
+    const ground = this.w.t.top(this.x, this.z); this.y += (ground - this.y) * Math.min(1, dt * 14);
     this.body.vel.set(dx * this.speed, 0, dz * this.speed); this.effort = 0;
     this.phase += dt * this.speed * 2.6; const sw = Math.sin(this.phase) * Math.min(1, this.speed / 2.5) * .7;
     this.legs[0].rotation.x = sw; this.legs[1].rotation.x = -sw; this.arms[0].rotation.x = -sw * .8; this.arms[1].rotation.x = sw * .8;

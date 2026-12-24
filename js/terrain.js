@@ -51,6 +51,8 @@ export class Terrain {
   index(x, z) {
     return clamp(Math.round((z + HALF) / CELL), 0, N - 1) * N + clamp(Math.round((x + HALF) / CELL), 0, N - 1);
   }
+  // Overflata slik den er å stå på: det grove terrenget pluss den fine detaljen som ligger oppå. fine settes av main.js.
+  top(x, z) { return this.sample(x, z) + (this.fine ? this.fine(x, z) : 0); }
   sample(x, z) {
     const gx = clamp((x + HALF) / CELL, 0, N - 1.001), gz = clamp((z + HALF) / CELL, 0, N - 1.001);
     const ix = gx | 0, iz = gz | 0, fx = gx - ix, fz = gz - iz, i = iz * N + ix;
