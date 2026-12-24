@@ -5,6 +5,8 @@ import { newMix } from './terrain.js';
 import { Body, stepVehicle, GRAV } from './physics.js';
 import { Bed, pebble, vProfile } from './grains.js';
 import { loadModel, DumperRig, DozerRig } from './maskinmodeller.js';
+import { Masse } from './masse.js';
+const ACC = new THREE.Vector3(), UPV = new THREE.Vector3(), QB = new THREE.Quaternion();
 import { EXCAVATORS, TRUCKS, DOZERS, LOADERS } from './sizes.js';
 export { TRUCKS };
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -552,7 +554,8 @@ export class Truck extends Machine {
     this.gate = new THREE.Group(); b.add(this.gate); this.flap = put(this.gate, slab(1.31, 1.61, 1, .08), YEL, 0, -.5, 0);
     const frame = rig ? this.useModel(rig) : b;
     this.bed = new Bed(frame); this.bed.wd *= k; this.bed.ln *= k; this.bed.k = k; if (rig) this.bed.v = DUMPER_BED;
-    w.grains.attachBed(frame, this.bed, () => this.tilt > .1); this.setCap(10 * capK);
+    if (!rig) w.grains.attachBed(frame, this.bed, () => this.tilt > .1);   // modelldumperen holder lasten selv, uten klumper i kassa
+    this.setCap(10 * capK);
     m.scale.setScalar(k);
     this.place(x, z, yaw);
   }
@@ -562,25 +565,58 @@ export class Truck extends Machine {
     this.rig = rig; this.spin = [0, 0, 0, 0, 0, 0]; rig.scene.scale.setScalar(F.scale); rig.scene.position.z = F.z; m.add(rig.scene);
     this.cabin = { obj: rig.p.front, pos: [0, 3.4, 1.75] };
     const g = this.bedG = new THREE.Group(); g.position.set(...F.bedAt); m.add(g);
-    // Påbygde karmer oppå den faste karmen: to sider og front følger kassa, og den bakerste sitter på bakluka og svinger med den.
-    const len = v.zf + (v.ry - v.fy) * Math.tan(v.lean) - v.zl, plank = (p, w, d, x, z) => { const o = new THREE.Mesh(BOARD, PAINT); o.castShadow = o.receiveShadow = true; o.userData.at = [w, d, x, z]; p.add(o); return o; };
-    this.boards = [plank(g, .06, len, v.rh + .03, v.zl + len / 2), plank(g, .06, len, -v.rh - .03, v.zl + len / 2), plank(g, v.rh * 2 + .12, .06, 0, v.zl + len + .03)];
-    this.tailBoard = plank(rig.p.tailgate, 2.88, .07, 0, -1.742);
+    // Lasten er en flate som ligger på stålet i kassa. Formen leses fra modellen, så det som holder massen, er det du ser.
+    this.masse = new Masse(rig.p.bed, { gate: rig.p.tailgate, skip: [rig.p.tip_barrel_l, rig.p.tip_barrel_r] });
+    this.w.grains.bins.push(this); this.acc = new THREE.Vector3(); this.velWas = new THREE.Vector3(); this.mt = 0;
     return g;
   }
   // Større plan betyr høyere karmer.
   setCap(cap) {
     if (this.rig) {
-      // Modellens kasse har fast form, og den får ingen påbygg. Kassa tar det den rommer opp til karmen pluss en topp, uansett oppgradering.
-      const b = this.bed, v = b.v, e = 0;
-      b.ext = e; b.wallH = (v.ry + e) * this.k; this.cap = Math.round(v.struck * this.k ** 3 * 1.25 * 10) / 10; this.w.grains.resizeBed(b);
-      for (const o of this.boards) { const [w, d, x, z] = o.userData.at; o.visible = e > .02; o.scale.set(w, e || .01, d); o.position.set(x, v.ry + e / 2, z); }
-      const t = this.tailBoard, [w, d, x, z] = t.userData.at, s = DUMPER_FIT.scale; t.visible = e > .02; t.scale.set(w, e / s || .01, d); t.position.set(x, .658 + e / s / 2, z);
+      // Modellens kasse har fast form. Den tar det den rommer strøken, pluss toppen som blir liggende.
+      this.bed.ext = 0; this.bed.wallH = this.bed.v.ry * this.k; this.cap = Math.round(this.masse.capacity * (DUMPER_FIT.scale * this.k) ** 3 * 1.4 * 10) / 10;
       return;
     }
     const h = this.bed.wallH = cap / (this.bed.wd * this.bed.ln); this.cap = cap; this.w.grains.resizeBed(this.bed);
     const v = h / this.k;   // karmene tegnes i modellens egne mål
     this.walls.scale.y = v; this.gate.position.set(0, v, -.06); this.flap.scale.y = v; this.flap.position.y = -v / 2;
+  }
+  // En klump som har nådd toppen av lasten eller stålet i kassa, går inn i lasten. Volumet regnes om til kassas egne mål.
+  catch(p, it) {
+    if (this.rolled) return false;
+    const ms = this.masse, s = DUMPER_FIT.scale * this.k; C.set(p.x, p.y, p.z); this.rig.p.bed.worldToLocal(C);
+    const i = ms.index(C.x, C.z); if (i < 0 || ms.floor[i] < -900) return false;
+    if (C.y - it.r / s > ms.floor[i] + ms.h[i] + .03 || C.y < ms.floor[i] - .4) return false;
+    const k = s ** 3, dirt = it.v - it.ore - it.gravel;
+    if (dirt > 1e-6) ms.add(C.x, C.z, dirt / k, 'jord'); if (it.gravel > 1e-6) ms.add(C.x, C.z, it.gravel / k, 'grus'); if (it.ore > 1e-6) ms.add(C.x, C.z, it.ore / k, 'malm');
+    return true;
+  }
+  // Lasten raser og siger etter hvordan kassa står og beveger seg. Det som renner over kanten eller ut bak, blir klumper som faller mot bakken.
+  loadStep(dt) {
+    const ms = this.masse, bed = this.rig.p.bed, s = DUMPER_FIT.scale * this.k, s3 = s ** 3, b = this.body;
+    ACC.copy(b.vel).sub(this.velWas).divideScalar(Math.max(dt, 1e-3)).clampLength(0, 9.81); this.velWas.copy(b.vel); this.acc.lerp(ACC, .2);
+    UPV.set(0, 1, 0).addScaledVector(this.acc, 1 / 9.81).applyQuaternion(bed.getWorldQuaternion(QB).invert());
+    this.rolled = this.tilt < .1 && UPV.y < .25; if (this.rolled) ms.empty();   // veltet: alt renner ut
+    const out = []; this.mt = Math.min(this.mt + dt, .05);
+    while (this.mt >= 1 / 60) { this.mt -= 1 / 60; out.push(...ms.step(1 / 60, UPV, this.tilt > .1)); }
+    if (out.length) {
+      // Det som falt av, samles i opptil fire klumpstrømmer etter hvilken side det gikk ut på.
+      const mid = ms.z0 + ms.nz * .04, parts = {};
+      for (const o of out) { const q = parts[(o.x > 0) + 2 * (o.z > mid)] ??= { x: 0, z: 0, v: 0, ore: 0, gravel: 0 }; q.x += o.x * o.v; q.z += o.z * o.v; q.v += o.v; if (o.kind === 'malm') q.ore += o.v; if (o.kind === 'grus') q.gravel += o.v; }
+      for (const q of Object.values(parts)) { C.set(q.x / q.v, this.rolled ? 1 : this.tilt > .1 ? .45 : 1.7, q.z / q.v); bed.localToWorld(C); const v = q.v * s3; this.w.pour({ v, ore: q.ore * s3, gravel: q.gravel * s3 }, v, C, b.vel, .35, .03); }
+    }
+    if (ms.dirty) { const [, grus, malm] = ms.volumes(); this.bed.volume = ms.volume * s3; this.bed.oreVolume = malm * s3; this.bed.gravelVolume = grus * s3; }
+    if ((this.odd = !this.odd)) ms.draw();
+  }
+  // Legger en gitt mengde rett i kassa, for eksempel fra en lagring: langs midten, og så får den rase til ro.
+  fillLoad(o) {
+    const ms = this.masse, s3 = (DUMPER_FIT.scale * this.k) ** 3, v = DUMPER_BED, n = 14; ms.clear();
+    if (o?.v > .01) {
+      const ore = o.ore ?? 0, gravel = o.gravel ?? 0, dirt = Math.max(0, o.v - ore - gravel);
+      for (let i = 0; i < n; i++) { const z = (v.zc + (v.zf - v.zc - .5) * (i + .5) / n) / DUMPER_FIT.scale; for (const [kind, vol] of [['jord', dirt], ['grus', gravel], ['malm', ore]]) if (vol > 1e-6) ms.add(0, z, vol / n / s3, kind, .5); }
+      UPV.set(0, 1, 0); for (let i = 0; i < 240; i++) ms.step(1 / 60, UPV, false);
+    }
+    const [, grus, malm] = ms.volumes(); this.bed.volume = ms.volume * s3; this.bed.oreVolume = malm * s3; this.bed.gravelVolume = grus * s3; ms.dirty = true;
   }
   get rimY() { return this.rig ? this.y + DUMPER_FIT.bedAt[1] * this.k + this.bed.wallH : this.y + 1.65 * this.k + this.bed.wallH; }
   holds(x, z) {
@@ -608,13 +644,13 @@ export class Truck extends Machine {
     if (this.rig) {   // den ferdige modellen stilles etter det fysikken har regnet ut: styring, tipp, hjulenes fjæring og rulling
       const s = DUMPER_FIT.scale * this.k;
       this.wheels.forEach((w, i) => { this.spin[i] += (w.slipping && !w.braking ? w.thr * 9 : w.vf / w.r) * dt; this.rig.wheels[i].position.y = (w.at.y + this.comH - w.len) / s; });
-      this.rig.update({ steer: this.steer, tilt: this.tilt / this.rig.maxTilt, spin: this.spin }); return;
+      this.rig.update({ steer: this.steer, tilt: this.tilt / this.rig.maxTilt, spin: this.spin }); this.loadStep(dt); return;
     }
     this.frontG.rotation.y = this.steer;   // forvogna svinger om leddet og tar framhjulene med seg
     for (const [w, g] of this.vis) { g.position.y = (w.at.y + this.comH - w.len) / this.k; g.spin.rotation.x += (w.slipping && !w.braking ? w.thr * 9 : w.vf / w.r) * dt; }
   }
   save() { return { ...super.save(), bed: this.bed.save() }; }
-  restore(o) { super.restore(o); this.w.grains.fillBed(this.bed, o.bed); }
+  restore(o) { super.restore(o); if (this.masse) this.fillLoad(o.bed); else this.w.grains.fillBed(this.bed, o.bed); }
 }
 
 export class Dozer extends Machine {

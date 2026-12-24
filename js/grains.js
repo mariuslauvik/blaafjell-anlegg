@@ -43,7 +43,7 @@ export class Bed {
 
 export class Grains {
   constructor(world, map) {
-    this.w = world; this.rw = new RAPIER.World({ x: 0, y: -9.81, z: 0 }); this.items = []; this.beds = []; this.cost = 0;
+    this.w = world; this.rw = new RAPIER.World({ x: 0, y: -9.81, z: 0 }); this.items = []; this.beds = []; this.bins = []; this.cost = 0;   // bins er beholdere som tar imot klumper selv, som kassa på modelldumperen
     this.rw.integrationParameters.numSolverIterations = 2;   // jord trenger ikke stive stabler, og dette halverer regnetiden
     this.free = Array.from({ length: MAX }, (_, i) => MAX - 1 - i);
     this.mesh = new THREE.InstancedMesh(pebble(), new THREE.MeshStandardMaterial({ map, roughness: 1 }), MAX * K);
@@ -199,6 +199,7 @@ export class Grains {
     if (this.items.length) { this.rw.timestep = Math.min(dt, 1 / 30); this.rw.step(); }
     for (let n = this.items.length - 1; n >= 0; n--) {
       const it = this.items[n], p = it.body.translation(); it.bed = it.frozen;
+      if (!it.frozen && this.bins.some(bin => bin.catch(p, it))) { this.remove(n); continue; }   // klumpen landet i en beholder og er blitt en del av lasten der
       if (!it.bed) for (const b of this.beds) {
         L.set(p.x, p.y, p.z).applyMatrix4(b.inv);
         const v = b.bed.v, hx = v ? v.rh + .5 : 1.8, za = v ? v.zl - .5 : -.5, zb = v ? v.zf + 1.4 : 5.2, ya = v ? v.fy - .4 : -.35;   // rommet som regnes som kassa
