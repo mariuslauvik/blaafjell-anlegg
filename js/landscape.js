@@ -113,7 +113,7 @@ export class Landscape {
       const l = t.heightAt(x ? i - 1 : i), r = t.heightAt(x < N - 1 ? i + 1 : i);
       const u = t.heightAt(z ? i - N : i), w = t.heightAt(z < N - 1 ? i + N : i);
       const nx = l - r, nz = u - w, ny = 2 * CELL, len = Math.hypot(nx, ny, nz);
-      P[i * 3] = x * CELL - HALF; P[i * 3 + 1] = h; P[i * 3 + 2] = z * CELL - HALF;
+      P[i * 3] = x * CELL - HALF; P[i * 3 + 1] = t.sunk?.[i] ? h - 4 : h; P[i * 3 + 2] = z * CELL - HALF;
       Q[i * 3] = nx / len; Q[i * 3 + 1] = ny / len; Q[i * 3 + 2] = nz / len;
       const lo = clamp(t.loose[i] * 8, 0, 1);
       S[i * 4] = t.grass[i]; S[i * 4 + 1] = t.gravel[i] * lo; S[i * 4 + 3] = t.pack[i];

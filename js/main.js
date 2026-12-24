@@ -18,6 +18,7 @@ import { Builds } from './builds.js';
 import { Person } from './person.js';
 import { Net } from './net.js';
 import { Others } from './others.js';
+import { Detail } from './felt.js';
 
 const $ = s => document.querySelector(s);
 const kr = n => Math.round(n).toLocaleString('nb-NO') + ' kr';
@@ -625,7 +626,7 @@ function restore(o) {
   const home = new Map(world.machines.map(m => [m, [m.x, m.z, m.yaw]]));
   if (newMap) { for (const st of progress.sites) Object.assign(st, { stage: 0, gravel: 0, ore: 0, t: 0, tier: 0 }); progress.project = -1; progress.plotDone = false; }
   else { terrain.load(o.terrain); nature.load(o.nature); }
-  land.update((i, h) => nature.cellChanged(i, h)); nature.drawCrystals();
+  land.update(landChanged); nature.drawCrystals();
   // Hver maskin finner tilstanden sin på nummeret. Eldre lagringer har bare typen, og de aller eldste bare rekkefølgen.
   const taken = new Set();
   o.machines.forEach((s, i) => { const m = world.machines.find(x => s.uid != null && x.uid === s.uid) ?? world.machines.find(x => x.key === s.key && !taken.has(x)) ?? (s.key ? null : world.machines[i]); if (m) { taken.add(m); m.restore(s); } });
@@ -641,6 +642,9 @@ window.claude?.hot?.snapshot?.(() => { store(); return {}; });
 
 /* ---------- Spill-løkka ---------- */
 let siteNow = 0, slow = 0, saveIn = 15, time = 0;
+// Fint terreng som blir liggende der det er jobbet. Når det grove terrenget endrer seg under det, tegnes det fine på nytt.
+world.detail = new Detail(terrain, scene);
+function landChanged(i, h) { nature.cellChanged(i, h); world.detail.coarseChanged(i); }
 /* ---------- Flerspiller ---------- */
 let fleetSig = '';
 const others = new Others(world, scene);
@@ -650,7 +654,7 @@ const net = new Net({
   // Det gjesten trenger av firmaet: konto, nivå, oppgraderinger og maskinpark.
   meta: () => ({ money: Math.round(progress.money), rank: progress.rank, xp: Math.round(progress.xp), level: { ...progress.level }, fleet: progress.fleet.map(u => ({ ...u })), built: progress.sites.map(s => s.stage) }),
   applyInit(m) {
-    terrain.load(m.terrain); nature.load(m.nature); this.applyState(m); land.update((i, h) => nature.cellChanged(i, h)); nature.drawCrystals();
+    terrain.load(m.terrain); nature.load(m.nature); this.applyState(m); land.update(landChanged); nature.drawCrystals();
     document.body.classList.remove('intro'); playing = true; sound.start(); moveCamera(0, true); drawMap(); drawKeys(); canvas.focus();
     // Gjesten begynner i en ledig maskin. Er alle opptatt, begynner den til fots ved siden av verten.
     if (active !== person && others.taken(active.uid)) {
@@ -688,7 +692,7 @@ function guestStep(dt) {
   for (const m of world.machines) m.netStep(dt);
   others.update(dt, active);
   if (active === person) person.step(dt, inp, cam.yaw, down('ShiftLeft', 'ShiftRight'));
-  dust.update(dt); land.update((i, h) => nature.cellChanged(i, h));
+  dust.update(dt); land.update(landChanged);
   if (said.left > 0 && (said.left -= dt) <= 0) $('#msg').classList.remove('on');
   feel.update(dt);
   if ((slow += dt) > .7) { slow = 0; drawMap(); nature.drawCrystals(); }
@@ -728,7 +732,7 @@ function step(dt) {
     sound.boom(clamp(1.25 - d / 70, .25, 1)); feel.trauma = Math.max(feel.trauma, clamp(1.5 - d / 22, 0, 1)); world.stats.dug += vol; world.stats.blasts++; dirtySave = true;
   });
   debris.update(dt); dust.update(dt);
-  terrain.relax(); nature.update(dt); land.update((i, h) => nature.cellChanged(i, h));
+  terrain.relax(); nature.update(dt); land.update(landChanged);
   saleIdle += dt;
   if (sale > 1 && saleIdle > .4) { world.say(`Solgt for ${kr(sale)}`); sound.chime(); sale = 0; }
   // Byggetomter: bulldoseren trenger ikke treffe riktig høyde selv. Autonivå slår seg på og låser seg til tomtas høyde så snart den kjører inn.
@@ -755,6 +759,7 @@ function step(dt) {
     slow = 0; drawMap(); nature.drawCrystals(); if (!$('#shop').hidden) drawShop(); if (!$('#jobs').hidden) drawJobs(); if (!$('#dealer').hidden) drawDealer();
     { const c = curSite(); if (c && c.st.stage === 0) { siteNow = siteShare(terrain, c, c.level); if (progress.siteFlat(c.i, siteNow)) sound.chime(); } }
   }
+  world.detail.update();
   if (net.host) { others.set(net.players().slice(1)); others.update(dt, active); }
   net.tick(dt);
   dirtySave = true;
