@@ -18,7 +18,7 @@ import { Builds } from './builds.js';
 import { Person } from './person.js';
 import { Net } from './net.js';
 import { Others } from './others.js';
-import { Detail, stats as jordStats } from './jord.js';
+import { Detail, stats as jordStats, land as jordLand } from './jord.js';
 
 const $ = s => document.querySelector(s);
 const kr = n => Math.round(n).toLocaleString('nb-NO') + ' kr';
@@ -99,7 +99,7 @@ const world = {
     }
     if (Math.hypot(x - DEPOT.x, z - DEPOT.z) < DEPOT.r) {
       const pay = saleValue({ v, ore, gravel }, progress.oreKr); progress.earn(pay); world.stats.earned += pay; world.stats.ore += ore; world.stats.sold += v; sale += pay; saleIdle = 0;
-    } else { const i = terrain.index(x, z); if (!terrain.locked(i)) terrain.add(i, v / (CELL * CELL), ore / v, gravel / v); }
+    } else if (!jordLand(x, z, v, ore, gravel)) { const i = terrain.index(x, z); if (!terrain.locked(i)) terrain.add(i, v / (CELL * CELL), ore / v, gravel / v); }
   },
 };
 const debris = world.grains = new Grains(world, tex.soil), dust = new Dust(scene), trails = world.marks = new Marks(scene, terrain), fx = world.fx = new Fx(world, scene, dust, debris), builds = new Builds(scene, terrain, world), person = world.person = new Person(world);

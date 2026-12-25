@@ -863,7 +863,7 @@ export class Dozer extends Machine {
     // Vinklet skjær: positiv vinkel har venstre ende bakerst, og massen glir da mot venstre og ut forbi enden.
     const yaw = this.yaw + this.bladeA;
     // Beltene: der de ligger, hvor brede de er, og hvor mye løs jord som blir igjen under dem.
-    const K = this.k ?? 1, M = this.yaw, tracks = this.pull ? { nx: Math.sin(M), nz: Math.cos(M), rx: Math.cos(M), rz: -Math.sin(M), len: 2.95 * K, half: .36 * K, keep: this.pull > 1 ? .05 : .09, rate: this.pull > 1 ? 400 : 30, belts: [...[1, -1].map(s => { const p = this.at(s * 1.15 * K, 0); return { x: p[0], z: p[1] }; }), { x: this.x, z: this.z, belly: true, half: .8 * K, keep: .3 * K, out: 1.51 * K }] } : null;      // det siste er buken mellom beltene: jord som har gått over skjæret, skyves ut til sidene
+    const K = this.k ?? 1, M = this.yaw, tracks = this.pull ? { nx: Math.sin(M), nz: Math.cos(M), rx: Math.cos(M), rz: -Math.sin(M), len: 2.95 * K, half: .36 * K, keep: this.pull > 1 ? .05 : .09, rate: this.pull > 1 ? 400 : 30, high: .75 * K, belts: [1, -1].map(s => { const p = this.at(s * 1.15 * K, 0); return { x: p[0], z: p[1] }; }) } : null;
     f.step(dt, { tracks, len: 7.4 * K, x: e.x, y: e.y, z: e.z, nx: Math.sin(yaw), nz: Math.cos(yaw), rx: Math.cos(yaw), rz: -Math.sin(yaw), hw: this.bladeW / 2, top: (this.meas?.top ?? 1.2) * (this.k ?? 1), face: this.steel?.(), left, speed: Math.max(0, this.speed), act: clamp(this.speed / 1.4, 0, 1), cut: cutting, back: this.speed < -.05, v: this.speed, power: this.pull ?? 1, cap: this.cap, R: (this.meas?.cav ?? .12) * (this.k ?? 1) });
     f.draw();
     if (f.cutNow > 0) { this.w.stats.dug += f.cutNow * .15; if (Math.random() < .05) { const p = this.at((Math.random() - .5) * this.bladeW, this.bz + .75); this.w.dust(p[0], e.y + 1, p[1], 1); } }
@@ -872,8 +872,9 @@ export class Dozer extends Machine {
     // Haugen veier rundt 1,6 tonn per kubikkmeter og dras langs bakken. Skjæringen koster mer jo dypere og bredere den er.
     // Står maskinen fast, slipper ikke skjæret taket i bakken: motstanden blir stående til skjæret løftes eller føreren slipper gassen.
     // Motstanden: jorda som skjæres løs, og all løs jord som ligger i veien foran skjæret.
-    // Skjæringen koster like mye per centimeter uansett dybde. Jorda som ikke får plass foran skjæret, renner over det.
-    const cutF = f.deep * this.bladeW * CUT;
+    // Skjæringen koster like mye per centimeter helt ned til skjæret står begravd til toppen. Først dypere enn skjæret er høyt, blir det fort mye tyngre.
+    // Ingenting løfter skjæret for føreren: maskinen går bare saktere, og på det tyngste kryper den.
+    const tall = (this.meas?.top ?? 1.2) * (this.k ?? 1), cutF = f.deep * this.bladeW * CUT * (1 + 2 * Math.max(0, f.deep / tall - 1) ** 2);
     if (this.stall) { this.stallT = (this.stallT ?? 0) + dt; if (this.stallT > 1.2 && !this.stallSaid && this.driven) { this.stallSaid = true; this.w.say('Tungt. Løft skjæret litt, så går det fortere.'); } } else { this.stallT = 0; if ((this.lug ?? 0) < .3) this.stallSaid = false; }
     if (f.front > .02 || cutF > 0) { const F = f.front * FRONT + cutF; this.loadF = lerp(this.loadF ?? 0, F, 1 - Math.exp(-dt * 3)); this.bladeF = this.pull ? Math.min(this.loadF, this.pull * 34e3 * 8 * .45) * (1 - (this.lug ?? 0)) ** 2 : Math.min(9e4, f.front * 5e3 + f.deep * 8e4); } else this.loadF = (this.loadF ?? 0) * Math.exp(-dt * 3);
   }

@@ -242,7 +242,7 @@ export class Grains {
       if (b) { b.v += it.v; b.ore += it.ore; b.gravel += it.gravel; }
       else {
         const out = Math.abs(p.x) > lim || Math.abs(p.z) > lim;
-        if (out || p.y - it.r <= t.sample(p.x, p.z) + .02) {
+        if (out || p.y - it.r <= (t.top ? t.top(p.x, p.z) : t.sample(p.x, p.z)) + .02) {
           if (!out) { this.w.land(p.x, p.z, it.v, it.ore, it.gravel); if (Math.random() < .12) this.w.dust(p.x, p.y + .2, p.z, .8 + Math.cbrt(it.v) * 3); }
           this.remove(n); continue;
         }
