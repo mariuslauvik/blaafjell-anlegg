@@ -246,16 +246,11 @@ class FlytField {
       const lineY = b.y + l * b.left + b.top + OVER, anchor = way > 0 ? this.front0(b, clamp(l, -b.hw, b.hw), b.top * .999) : back, WP = this.wp ??= new Int32Array(64), WU = this.wu ??= new Float64Array(64); let nw = 0, reach = 0;
       for (let n = 1; n < 64; n++) { const D = from + way * CELL * n, p = this.cell(b.x + b.rx * l + b.nx * D, b.z + b.rz * l + b.nz * D), rise = RISE * Math.max(0, way * (D - anchor)); if (p < 0 || g[p] + c[p] + rise >= lineY) break; if (wall[p] === id || wall[p] === -id) continue; reach++; const u = g[p] + c[p] + h[p] + rise; if (u >= lineY) continue; WP[nw] = p; WU[nw++] = u; }
       left = this.level(nw, left, lineY, fo, fg, b.nx * way * .3, b.nz * way * .3);
-      // Kila er full. Ytterst på skjæret presses resten ut rundt enden og blir en voll langs sporet. Den spres over flere ruter, så det ikke blir en spiss.
-      if (left > 1e-7 && reach > 2 && Math.abs(l) > b.hw * .6) {
-        const sg = l >= 0 ? 1 : -1, D = anchor + way * CELL * (1 + Math.random() * reach * .6); let n2 = 0;
-        for (let j = 0; j < 8; j++) { const lo2 = sg * (b.hw + WING + CELL * (.5 + j)), p = this.cell(b.x + b.rx * lo2 + b.nx * D, b.z + b.rz * lo2 + b.nz * D); if (p < 0 || wall[p] === id || wall[p] === -id) continue; const u = g[p] + c[p] + h[p]; if (u >= lineY) continue; WP[n2] = p; WU[n2++] = u; }
-        const was = left; left = this.level(n2, left, lineY, fo, fg, b.rx * sg * .4, b.rz * sg * .4); this.round += (was - left) * FA;
-      }
-      // Resten renner over toppen av skjæret og lander bak det, spredt over de nærmeste rutene.
+      // Kila er full: resten legges oppå haugen inntil stålet. Ingenting flyttes til siden eller bak skjæret herfra.
+      // Derfra renner jorda selv, slik raset bestemmer: framover, ut til sidene rundt endene, eller over toppen av skjæret når den ikke har annen vei.
       if (left > 1e-7) {
-        let n2 = 0; for (let n = 1; n < 40 && n2 < 8; n++) { const D = (way > 0 ? back : F) - way * CELL * n, r = this.cell(b.x + b.rx * l + b.nx * D, b.z + b.rz * l + b.nz * D); if (r >= 0 && wall[r] !== id && wall[r] !== -id) { WP[n2] = r; WU[n2++] = g[r] + c[r] + h[r]; } }
-        const was = left; left = this.level(n2, left, 1e9, fo, fg, -b.nx * way * .3, -b.nz * way * .3); this.spilt += (was - left) * FA; if (left > 1e-7) h[q] += left;
+        let n2 = 0; for (let n = 1; n < 40 && n2 < 6; n++) { const D = from + way * CELL * n, r = this.cell(b.x + b.rx * l + b.nx * D, b.z + b.rz * l + b.nz * D); if (r >= 0 && wall[r] !== id && wall[r] !== -id) { WP[n2] = r; WU[n2++] = g[r] + c[r] + h[r]; } }
+        left = this.level(n2, left, 1e9, fo, fg, b.nx * way * .3, b.nz * way * .3); if (left > 1e-7) h[q] += left;
       }
     }
   }
@@ -370,7 +365,7 @@ class FlytField {
     // Måles hvert bilde, også når maskinen står. Løftes skjæret, blir begge mindre med en gang.
     { const t = this.t, wy = this.way ?? 1; let n = 0, sd = 0, vol = 0;
       for (let l = -b.hw + CELL / 2; l < b.hw; l += CELL) { const from = wy > 0 ? Math.max(0, this.edge0(b, l)) : this.deep0(b, l) - THICK, edge = b.y + l * b.left; let fm = 0;
-        for (let j = 0; j < 40; j++) { const D = from + wy * CELL * (j + .5), X = b.x + b.rx * l + b.nx * D, Z = b.z + b.rz * l + b.nz * D, q = this.cell(X, Z); if (q < 0) break; const k = t.index(X, Z), up = Math.max(0, this.g[q] + this.c[q] - edge), cl = t.loose[k] > .03 ? Math.min(up, t.loose[k]) : 0; if (j > 0 && j < 4) fm = Math.max(fm, up - cl); vol += Math.max(0, this.g[q] + this.c[q] + this.h[q] - edge) - (up - cl); }
+        for (let j = 0; j < 40; j++) { const D = from + wy * CELL * (j + .5), X = b.x + b.rx * l + b.nx * D, Z = b.z + b.rz * l + b.nz * D, q = this.cell(X, Z); if (q < 0) break; const k = t.index(X, Z), up = Math.max(0, this.g[q] + this.c[q] - edge), cl = t.loose[k] > .03 ? Math.min(up, t.loose[k]) : 0; if (j > 0 && j < 4) fm = Math.max(fm, up - cl); vol += j < 14 ? Math.max(0, this.g[q] + this.c[q] + this.h[q] - edge) - (up - cl) : Math.max(0, Math.min(this.h[q], this.g[q] + this.c[q] + this.h[q] - edge)); }      // gamle hauger teller først når skjæret er nesten framme ved dem
         sd += fm * fm; n++; }
       this.deep = n ? Math.min(3, Math.sqrt(sd / n)) : 0; this.ahead = vol * FA; }
     let front = 0; const { h, c, g, lo, B } = this, ox = this.ox, oz = this.oz; for (let q = 0; q < COUNT; q++) { const o = q * 4; B[o] = g[q] + c[q] + h[q]; B[o + 1] = look(lo[q]); B[o + 2] = this.ore[q]; B[o + 3] = this.gr[q]; if (h[q] > .03 && this.hot[q] > 0) { const dx = ox + (q % NF + .5) * CELL - b.x, dz = oz + ((q / NF | 0) + .5) * CELL - b.z; if (Math.abs(dx * b.rx + dz * b.rz) < b.hw + .3) { const d = (dx * b.nx + dz * b.nz) * (this.way ?? 1); if (d > -.4 && d < 5) front += h[q]; } } } this.front = Math.max(front * FA, this.ahead ?? 0); this.alive = this.nc;

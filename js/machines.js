@@ -823,13 +823,19 @@ export class Dozer extends Machine {
     // even er hvor mye skjæret er flyttet for å veie opp for vippingen nå. Slakere endringer, som en bakke, følger det med på.
     const sl = this.slope; this.slopeF = Math.abs((this.slopeF ?? sl) - sl) > .5 ? sl : lerp(this.slopeF ?? sl, sl, 1 - Math.exp(-dt * Math.max(.3, Math.abs(this.speed)) / (4 * (this.k ?? 1)))); this.blade -= this.even ?? 0;
     this.even = clamp((this.slopeF - sl) * this.bz, -.4 * (this.k ?? 1), .4 * (this.k ?? 1));
+    // Skjæret går aldri dypere i fast grunn enn det er laget for. Uten dette graver maskinen seg stadig dypere når skjæret står helt nede, og blir stående og slite.
+    // over er hvor fort skjæret må opp for å holde den dybden.
+    const fd = this.field?.deep ?? 0, dmax = -(this.minBlade ?? -.55), over = this.speed > -.05 && fd > dmax ? Math.min(1.5, (fd - dmax) * 6) : 0;
     if (inp.active) {
       this.angleV = lerp(this.angleV ?? 0, (inp.angle ?? 0) * .4, 1 - Math.exp(-dt * 7)); this.bladeA = this.rig && !this.fit.canAngle ? 0 : clamp(this.bladeA + this.angleV * dt, -.44, .44);   // opptil 25 grader til hver side, rundt 23 grader i sekundet
       if (g) { if (!g.lock) g.s = clamp(g.s + inp.lift * dt * .12, -.4, .4); if (Math.abs(this.speed) < .1 && Math.abs(inp.steer) > .1) Object.assign(g, { x: this.x, z: this.z, y: this.planeY(this.x, this.z), yaw }); }
-      else { this.liftV = lerp(this.liftV ?? 0, inp.lift * .6, 1 - Math.exp(-dt * 7)); this.blade = clamp(this.blade + this.liftV * dt + (this.stall && inp.lift >= 0 ? dt * .12 : 0), this.minBlade ?? -.55, this.maxBlade ?? 1.3); }   // 60 cm i sekundet, med myk start og stopp
+      else { this.liftV = lerp(this.liftV ?? 0, inp.lift * .6, 1 - Math.exp(-dt * 7)); if (inp.lift) this.floated = 0;
+        // Det skjæret er løftet for å holde dybden, senkes igjen så snart bakken tillater det. Føreren får tilbake høyden han satte.
+        const up = (this.stall && inp.lift >= 0 ? dt * .12 : 0) + over * dt, down = !up && !inp.lift && fd < dmax * .8 ? Math.min(this.floated ?? 0, dt * .5) : 0; this.floated = Math.max(0, (this.floated ?? 0) + up - down);
+        this.blade = clamp(this.blade + this.liftV * dt + up - down, this.minBlade ?? -.55, this.maxBlade ?? 1.3); }   // 60 cm i sekundet, med myk start og stopp
     }
     if (g) { this.point(0, 0, this.bz, C); // Står maskinen fast i for dypt kutt, løftes skjæret litt til den får tak igjen.
-      this.relief = clamp(this.relief + (this.stall ? dt * .3 : (this.lug ?? 0) < .5 ? -dt * .1 : 0), 0, .8);      // skjæret holder linja. Bare når maskinen står helt fast, letter det litt, slik en fører ville gjort
+      this.relief = clamp(this.relief + (over > 0 ? over * dt : this.stall ? dt * .3 : (this.lug ?? 0) < .5 && fd < dmax * .85 ? -dt * .15 : 0), 0, 1.5);      // skjæret holder linja. Bare når maskinen står helt fast, letter det litt, slik en fører ville gjort
      
       this.blade = lerp(this.blade, clamp((this.planeY(C.x, C.z) - C.y) / Math.max(.5, this.body.dir(Y, D).y), ((this.pull ?? 0) > 1 ? this.minBlade : -.35) + this.even, 1.4) + this.relief - this.even, 1 - Math.exp(-dt * 18)); }   // D5 tar aldri mer enn 35 cm per tur. D9 og D11 tar så dypt som skjæret rekker
     this.blade += this.even;
@@ -871,8 +877,8 @@ export class Dozer extends Machine {
     // Haugen veier rundt 1,6 tonn per kubikkmeter og dras langs bakken. Skjæringen koster mer jo dypere og bredere den er.
     // Står maskinen fast, slipper ikke skjæret taket i bakken: motstanden blir stående til skjæret løftes eller føreren slipper gassen.
     // Motstanden: jorda som skjæres løs, og all løs jord som ligger i veien foran skjæret.
-    // Skjæret er laget for en viss dybde. Dypere kutt blir fort mye tyngre.
-    const dm = -(this.minBlade ?? -.5), cutF = f.deep * this.bladeW * CUT * (1 + (f.deep / dm) ** 2);
+    // Skjæret er laget for en viss dybde, og så dypt går det uten ekstra motstand. Bare dypere enn det blir det fort mye tyngre.
+    const dm = -(this.minBlade ?? -.5), cutF = f.deep * this.bladeW * CUT * (1 + 3 * Math.max(0, f.deep / dm - 1) ** 2);
     if (this.stall) { this.stallT = (this.stallT ?? 0) + dt; if (this.stallT > 1.2 && !this.stallSaid && this.driven) { this.stallSaid = true; this.w.say('Tungt. Skjæret letter litt av seg selv, så maskinen kommer videre.'); } } else { this.stallT = 0; if ((this.lug ?? 0) < .3) this.stallSaid = false; }
     if (f.front > .02 || cutF > 0) { const F = f.front * FRONT + cutF; this.loadF = lerp(this.loadF ?? 0, F, 1 - Math.exp(-dt * 3)); this.bladeF = this.pull ? Math.min(this.loadF, this.pull * 34e3 * 8 * .45) * (1 - (this.lug ?? 0)) ** 2 : Math.min(9e4, f.front * 5e3 + f.deep * 8e4); } else this.loadF = (this.loadF ?? 0) * Math.exp(-dt * 3);
   }
