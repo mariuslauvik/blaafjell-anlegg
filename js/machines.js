@@ -811,9 +811,9 @@ export class Dozer extends Machine {
     const w = this.body.ang, dk = Math.exp(-dt * (this.pull > 1 ? 3 : 2.6)); w.x *= dk; w.z *= dk;
     // Motoren har en viss effekt: jo tyngre last, jo saktere går det. Beltene har et visst grep: blir motstanden større enn det, står maskinen og spinner til skjæret løftes.
     // Grensa ligger godt over et fullt skjær som samtidig skjærer så dypt det rekker: det skal maskinen klare, om enn tungt. Opp til en tredel av grensa merkes ikke.
-    // Derfra går det tyngre og tyngre. Kjører den inn i en bakke eller en haug som er større enn skjæret, når den grensa og blir stående.
+    // Derfra går det tyngre og tyngre. Ved grensa kryper maskinen framover mens jorda velter over skjæret. Først ved tre ganger grensa, en ren vegg, står den, og da slipper jorda taket igjen etter et øyeblikk.
     // En tung maskin med lite skjær har krefter til overs, så grensa økes med vekta.
-    const top = (this.meas?.top ?? 1.2) * this.k + .12, geo = FRONT * this.bladeW * top * top / 1.2 + CUT * this.bladeW * 1.4 * -this.minBlade, full = geo * clamp(Math.sqrt(this.baseMass * 9.81 * .65 / geo), 1.25, 1.6), R = this.loadF ?? 0, x = clamp((R / full - .35) / .65, 0, 1), slow = this.thrS > 0 ? 1 - x * x : 1; this.lug = 1 - slow; this.stall = this.thrS > .3 && slow < .04; this.fullF = full;
+    const top = (this.meas?.top ?? 1.2) * this.k + .12, geo = FRONT * this.bladeW * top * top / 1.2 + CUT * this.bladeW * 1.4 * -this.minBlade, full = geo * clamp(Math.sqrt(this.baseMass * 9.81 * .65 / geo), 1.25, 1.6) * 1.25, u = (this.loadF ?? 0) / full, x = clamp((u - .35) / .65, 0, 1), crawl = u > 3 ? 0 : Math.max(.05, .12 * clamp((1.8 - u) / .5, 0, 1)), slow = this.thrS > 0 ? Math.max(1 - x * x, crawl) : 1; this.lug = 1 - slow; this.stall = this.thrS > .3 && slow < .2; this.fullF = full;
     this.driveTracks({ ...inp, thr: this.thrS * slow }); this.work(dt, inp);
   }
   // Alt skjæret gjør: løft, vinkel, autonivå og skyving av masse.
@@ -826,7 +826,7 @@ export class Dozer extends Machine {
     if (inp.active) {
       this.angleV = lerp(this.angleV ?? 0, (inp.angle ?? 0) * .4, 1 - Math.exp(-dt * 7)); this.bladeA = this.rig && !this.fit.canAngle ? 0 : clamp(this.bladeA + this.angleV * dt, -.44, .44);   // opptil 25 grader til hver side, rundt 23 grader i sekundet
       if (g) { if (!g.lock) g.s = clamp(g.s + inp.lift * dt * .12, -.4, .4); if (Math.abs(this.speed) < .1 && Math.abs(inp.steer) > .1) Object.assign(g, { x: this.x, z: this.z, y: this.planeY(this.x, this.z), yaw }); }
-      else { this.liftV = lerp(this.liftV ?? 0, inp.lift * .6, 1 - Math.exp(-dt * 7)); this.blade = clamp(this.blade + this.liftV * dt, this.minBlade ?? -.55, this.maxBlade ?? 1.3); }   // 60 cm i sekundet, med myk start og stopp
+      else { this.liftV = lerp(this.liftV ?? 0, inp.lift * .6, 1 - Math.exp(-dt * 7)); this.blade = clamp(this.blade + this.liftV * dt + (this.stall && inp.lift >= 0 ? dt * .12 : 0), this.minBlade ?? -.55, this.maxBlade ?? 1.3); }   // 60 cm i sekundet, med myk start og stopp
     }
     if (g) { this.point(0, 0, this.bz, C); // Står maskinen fast i for dypt kutt, løftes skjæret litt til den får tak igjen.
       this.relief = clamp(this.relief + (this.stall ? dt * .3 : (this.lug ?? 0) < .5 ? -dt * .1 : 0), 0, .8);      // skjæret holder linja. Bare når maskinen står helt fast, letter det litt, slik en fører ville gjort
@@ -862,7 +862,7 @@ export class Dozer extends Machine {
     // Vinklet skjær: positiv vinkel har venstre ende bakerst, og massen glir da mot venstre og ut forbi enden.
     const yaw = this.yaw + this.bladeA;
     // Beltene: der de ligger, hvor brede de er, og hvor mye løs jord som blir igjen under dem.
-    const K = this.k ?? 1, M = this.yaw, tracks = this.pull ? { nx: Math.sin(M), nz: Math.cos(M), rx: Math.cos(M), rz: -Math.sin(M), len: 2.95 * K, half: .36 * K, keep: this.pull > 1 ? .05 : .09, rate: this.pull > 1 ? 400 : 30, belts: [...[1, -1].map(s => { const p = this.at(s * 1.15 * K, 0); return { x: p[0], z: p[1] }; }), { x: this.x, z: this.z, belly: true, half: .8 * K, keep: .12 * K, out: 1.51 * K }] } : null;      // det siste er buken mellom beltene: jord som har gått over skjæret, skyves ut til sidene
+    const K = this.k ?? 1, M = this.yaw, tracks = this.pull ? { nx: Math.sin(M), nz: Math.cos(M), rx: Math.cos(M), rz: -Math.sin(M), len: 2.95 * K, half: .36 * K, keep: this.pull > 1 ? .05 : .09, rate: this.pull > 1 ? 400 : 30, belts: [...[1, -1].map(s => { const p = this.at(s * 1.15 * K, 0); return { x: p[0], z: p[1] }; }), { x: this.x, z: this.z, belly: true, half: .8 * K, keep: .3 * K, out: 1.51 * K }] } : null;      // det siste er buken mellom beltene: jord som har gått over skjæret, skyves ut til sidene
     f.step(dt, { tracks, len: 7.4 * K, x: e.x, y: e.y, z: e.z, nx: Math.sin(yaw), nz: Math.cos(yaw), rx: Math.cos(yaw), rz: -Math.sin(yaw), hw: this.bladeW / 2, top: (this.meas?.top ?? 1.2) * (this.k ?? 1), face: this.steel?.(), left, speed: Math.max(0, this.speed), act: clamp(this.speed / 1.4, 0, 1), cut: cutting, back: this.speed < -.05, v: this.speed, power: this.pull ?? 1, cap: this.cap, R: (this.meas?.cav ?? .12) * (this.k ?? 1) });
     f.draw();
     if (f.cutNow > 0) { this.w.stats.dug += f.cutNow * .15; if (Math.random() < .05) { const p = this.at((Math.random() - .5) * this.bladeW, this.bz + .75); this.w.dust(p[0], e.y + 1, p[1], 1); } }
@@ -870,13 +870,11 @@ export class Dozer extends Machine {
     // Motstanden: haugen som dras langs bakken, og jorda som skjæres løs. Den kan bli stor, men aldri større enn at maskinen kommer seg fram.
     // Haugen veier rundt 1,6 tonn per kubikkmeter og dras langs bakken. Skjæringen koster mer jo dypere og bredere den er.
     // Står maskinen fast, slipper ikke skjæret taket i bakken: motstanden blir stående til skjæret løftes eller føreren slipper gassen.
-    // En haug som står høyere enn skjæret, er mye tyngre å gå inn i: jorda over toppen må løftes og veltes unna.
-    const top1 = (this.meas?.top ?? 1.2) * (this.k ?? 1) + .12, H = f.loose ?? 0, held = this.stall && this.blade <= (this.stallAt ?? -9) + .02;
-    const cutF = f.deep * this.bladeW * CUT, pileF = FRONT / 1.2 * this.bladeW * H * H * Math.max(1, H / top1); if (!this.stall) this.stallAt = this.blade; this.cutF = cutF; this.pileF = pileF;
-    // Jord som velter over toppen, betyr at skjæret tar mer enn det rommer. Velter en firedel av skjærflata over for hver meter, står maskinen.
-    this.spillR = lerp(this.spillR ?? 0, (f.spilt ?? 0) / dt, 1 - Math.exp(-dt * 4)); const spillF = held ? this.spillF ?? 0 : (this.fullF ?? 0) * this.spillR / (this.bladeW * top1) / .25; this.spillF = spillF;
-    if (this.stall) { this.stallT = (this.stallT ?? 0) + dt; if (this.stallT > .8 && !this.stallSaid && this.driven) { this.stallSaid = true; this.w.say('For tungt. Løft skjæret litt, eller rygg og ta mindre om gangen.'); } } else { this.stallT = 0; if ((this.lug ?? 0) < .3) this.stallSaid = false; }
-    if (f.front > .02 || cutF > 0 || pileF > 0 || spillF > 0) { const F = Math.max(f.front * FRONT, pileF) + cutF + spillF; this.loadF = lerp(this.loadF ?? 0, F, 1 - Math.exp(-dt * 3)); this.bladeF = this.pull ? Math.min(this.loadF, this.pull * 34e3 * 8 * .45) : Math.min(9e4, f.front * 5e3 + f.deep * 8e4); } else this.loadF = (this.loadF ?? 0) * Math.exp(-dt * 3);
+    // Motstanden: jorda som skjæres løs, og all løs jord som ligger i veien foran skjæret.
+    // Skjæret er laget for en viss dybde. Dypere kutt blir fort mye tyngre.
+    const dm = -(this.minBlade ?? -.5), cutF = f.deep * this.bladeW * CUT * (1 + (f.deep / dm) ** 2);
+    if (this.stall) { this.stallT = (this.stallT ?? 0) + dt; if (this.stallT > 1.2 && !this.stallSaid && this.driven) { this.stallSaid = true; this.w.say('Tungt. Skjæret letter litt av seg selv, så maskinen kommer videre.'); } } else { this.stallT = 0; if ((this.lug ?? 0) < .3) this.stallSaid = false; }
+    if (f.front > .02 || cutF > 0) { const F = f.front * FRONT + cutF; this.loadF = lerp(this.loadF ?? 0, F, 1 - Math.exp(-dt * 3)); this.bladeF = this.pull ? Math.min(this.loadF, this.pull * 34e3 * 8 * .45) * (1 - (this.lug ?? 0)) ** 2 : Math.min(9e4, f.front * 5e3 + f.deep * 8e4); } else this.loadF = (this.loadF ?? 0) * Math.exp(-dt * 3);
   }
   // Massen foran skjæret holder igjen.
   forces(h) {

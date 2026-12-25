@@ -232,31 +232,40 @@ class FlytField {
       const dx = ox + (i + .5) * CELL - b.x, dz = oz + (j + .5) * CELL - b.z, l = dx * b.rx + dz * b.rz; const wing = Math.abs(l) > b.hw; if (Math.abs(l) > b.hw + WING) continue; const q = j * NF + i, d = dx * b.nx + dz * b.nz; if (d > fmax || d < fmin) continue; const edge = wing ? Math.max(b.y + l * b.left, g[q] + c[q]) : b.y + l * b.left, P = this.deep0(b, l); if (d < P - THICK) continue; let y = g[q] + c[q] + h[q] - edge, F = P;
       if (wing) { if (vn + w * l < 0 || d >= F + .15) continue; wall[q] = id; wallY[q] = edge + b.top; this.edgeY[q] = edge; if (h[q] > .01) L.push(q, Math.sign(l) * (b.hw - .3 - Math.random() * .6), edge, F); continue; }      // vingen fanger bare løs jord utenfor enden og drar den innover. Den skjærer ikke i bakken
       if (d >= F) {      // foran stålet, men bak eggen: grunnen er skåret løs og ligger i buen
-        const E = this.edge0(b, l), m = g[q] + c[q] - edge; if (d < E && m > .002 && !full) { const k = t.index(ox + (i + .5) * CELL, oz + (j + .5) * CELL); if (!t.locked(k)) { const soft = t.loose[k] > .03, s = h[q] + m; ore[q] = (ore[q] * h[q] + (soft ? t.ore[k] : t.oreHere(k)) * m) / s; gr[q] = (gr[q] * h[q] + (soft ? t.gravel[k] : 0) * m) / s; c[q] -= m; h[q] = s; lo[q] = 255; this.heat(q, .25); this.cutNow += m * FA; this.dS += m * m; this.dV += m; } }
+        const E = this.edge0(b, l), m = g[q] + c[q] - edge; if (d < E && m > .002 && !full) { const k = t.index(ox + (i + .5) * CELL, oz + (j + .5) * CELL); if (!t.locked(k)) { const soft = t.loose[k] > .03, s = h[q] + m; ore[q] = (ore[q] * h[q] + (soft ? t.ore[k] : t.oreHere(k)) * m) / s; gr[q] = (gr[q] * h[q] + (soft ? t.gravel[k] : 0) * m) / s; c[q] -= m; h[q] = s; lo[q] = 255; this.heat(q, .25); this.cutNow += m * FA; const lp = soft ? Math.min(m, t.loose[k] + Math.max(0, c[q] + m)) : 0, fm = m - lp; this.dS += fm * fm; this.dV += fm; this.lS += lp * lp; this.lV += lp; } }
         const rf = this.roof0(b, l, d); if (rf > b.top) continue; wall[q] = -id; wallY[q] = edge + b.top; this.ceil[q] = edge + rf; if (y > rf + .005) L.push(q, l, edge + rf, this.front0(b, l, y)); continue;      // inni buen: bare det som når opp i stålet over, må fram
       }
       wall[q] = id; wallY[q] = edge + b.top; this.edgeY[q] = edge; F = this.front0(b, l, y); if (y > .002) L.push(q, l, edge, F);
     }
     for (let e = 0; e < L.length; e += 4) {
       const q = L[e], l = L[e + 1], edge = L[e + 2], F = L[e + 3], k = t.index(ox + (q % NF + .5) * CELL, oz + ((q / NF | 0) + .5) * CELL); let up = g[q] + c[q] + h[q] - edge, mh = Math.min(h[q], up), mc = t.locked(k) ? 0 : up - mh, M = mh + mc; if (M <= 0) continue;
-      const soft = t.loose[k] > .03, o2 = soft ? t.ore[k] : t.oreHere(k), g2 = soft ? t.gravel[k] : 0, fo = (mh * ore[q] + mc * o2) / M, fg = (mh * gr[q] + mc * g2) / M; h[q] -= mh; this.lS += mh * mh; this.lV += mh; c[q] -= mc; this.stir(q); if (mc > 1e-4 || h[q] < .02) lo[q] = Math.min(lo[q] || 60, 60); if (mc > 0) { this.cutNow += mc * FA; this.dS += mc * mc; this.dV += mc; }
+      const soft = t.loose[k] > .03, o2 = soft ? t.ore[k] : t.oreHere(k), g2 = soft ? t.gravel[k] : 0, fo = (mh * ore[q] + mc * o2) / M, fg = (mh * gr[q] + mc * g2) / M; h[q] -= mh; const lp = mh + (soft ? Math.min(mc, t.loose[k]) : 0), fm = mh + mc - lp; this.lS += lp * lp; this.lV += lp; this.dS += fm * fm; this.dV += fm; c[q] -= mc; this.stir(q); if (mc > 1e-4 || h[q] < .02) lo[q] = Math.min(lo[q] || 60, 60); if (mc > 0) this.cutNow += mc * FA;
       const way = vn + w * l >= 0 ? 1 : -1, back = this.deep0(b, l) - THICK, from = way > 0 ? F : back; let left = M;
       // Jorda legges i en kile foran stålet: høyest inntil skjæret og slakt nedover framover, slik en haug foran et skjær ligger. Kila fylles nedenfra, så haugen vokser jevnt.
       // Den kan aldri bli høyere enn skjæret. Er kila full, eller står det en bakke i veien, går resten over toppen.
-      const lineY = b.y + l * b.left + b.top + OVER, anchor = way > 0 ? this.front0(b, clamp(l, -b.hw, b.hw), b.top * .999) : back, WP = this.wp ??= new Int32Array(64), WU = this.wu ??= new Float64Array(64); let nw = 0, lowest = 1e9, reach = 0;
-      for (let n = 1; n < 64; n++) { const D = from + way * CELL * n, p = this.cell(b.x + b.rx * l + b.nx * D, b.z + b.rz * l + b.nz * D), rise = RISE * Math.max(0, way * (D - anchor)); if (p < 0 || g[p] + c[p] + rise >= lineY) break; if (wall[p] === id || wall[p] === -id) continue; reach++; const u = g[p] + c[p] + h[p] + rise; if (u >= lineY) continue; WP[nw] = p; WU[nw++] = u; if (u < lowest) lowest = u; }
-      if (nw) {
-        // Finner nivået som akkurat rommer jorda, ved å halvere seg fram.
-        let a = lowest, z = lineY, room = 0; for (let n = 0; n < nw; n++) room += lineY - WU[n];
-        if (room > left) for (let it = 0; it < 14; it++) { const mid = (a + z) / 2; let v = 0; for (let n = 0; n < nw; n++) if (WU[n] < mid) v += mid - WU[n]; if (v > left) z = mid; else a = mid; }
-        const lvl = room > left ? z : lineY; let sumW = 0; for (let n = 0; n < nw; n++) if (WU[n] < lvl) sumW += lvl - WU[n]; const k = sumW > left ? left / sumW : 1;
-        for (let n = 0; n < nw; n++) { if (WU[n] >= lvl) continue; const p = WP[n], m = (lvl - WU[n]) * k, s = h[p] + m; ore[p] = (ore[p] * h[p] + fo * m) / s; gr[p] = (gr[p] * h[p] + fg * m) / s; h[p] = s; if (s > .04) lo[p] = 255; left -= m; qx[p] += m * b.nx * way * .3; qz[p] += m * b.nz * way * .3; this.heat(p, .3); }
+      const lineY = b.y + l * b.left + b.top + OVER, anchor = way > 0 ? this.front0(b, clamp(l, -b.hw, b.hw), b.top * .999) : back, WP = this.wp ??= new Int32Array(64), WU = this.wu ??= new Float64Array(64); let nw = 0, reach = 0;
+      for (let n = 1; n < 64; n++) { const D = from + way * CELL * n, p = this.cell(b.x + b.rx * l + b.nx * D, b.z + b.rz * l + b.nz * D), rise = RISE * Math.max(0, way * (D - anchor)); if (p < 0 || g[p] + c[p] + rise >= lineY) break; if (wall[p] === id || wall[p] === -id) continue; reach++; const u = g[p] + c[p] + h[p] + rise; if (u >= lineY) continue; WP[nw] = p; WU[nw++] = u; }
+      left = this.level(nw, left, lineY, fo, fg, b.nx * way * .3, b.nz * way * .3);
+      // Kila er full. Ytterst på skjæret presses resten ut rundt enden og blir en voll langs sporet. Den spres over flere ruter, så det ikke blir en spiss.
+      if (left > 1e-7 && reach > 2 && Math.abs(l) > b.hw * .6) {
+        const sg = l >= 0 ? 1 : -1, D = anchor + way * CELL * (1 + Math.random() * reach * .6); let n2 = 0;
+        for (let j = 0; j < 8; j++) { const lo2 = sg * (b.hw + WING + CELL * (.5 + j)), p = this.cell(b.x + b.rx * lo2 + b.nx * D, b.z + b.rz * lo2 + b.nz * D); if (p < 0 || wall[p] === id || wall[p] === -id) continue; const u = g[p] + c[p] + h[p]; if (u >= lineY) continue; WP[n2] = p; WU[n2++] = u; }
+        const was = left; left = this.level(n2, left, lineY, fo, fg, b.rx * sg * .4, b.rz * sg * .4); this.round += (was - left) * FA;
       }
-      // Kila er full: resten presses ut rundt nærmeste ende av skjæret og blir liggende som en voll langs sporet.
-      if (left > 1e-7 && reach > 2) { const sg = l >= 0 ? 1 : -1; for (let tr = 0; tr < 5; tr++) { const lo2 = sg * (b.hw + WING + CELL * (.6 + Math.random() * 3)), D = anchor + way * CELL * (1 + Math.random() * reach * .6), p = this.cell(b.x + b.rx * lo2 + b.nx * D, b.z + b.rz * lo2 + b.nz * D); if (p < 0 || wall[p] === id || wall[p] === -id || g[p] + c[p] + h[p] >= lineY) continue; const s = h[p] + left; ore[p] = (ore[p] * h[p] + fo * left) / s; gr[p] = (gr[p] * h[p] + fg * left) / s; h[p] = s; lo[p] = 255; qx[p] += left * b.rx * sg * .4; qz[p] += left * b.rz * sg * .4; this.heat(p, .3); this.round += left * FA; left = 0; break; } }
-      // Står det en bakke i veien, eller er vollene også fulle, går jorda over toppen og lander bak skjæret.
-      if (left > 1e-7) { let p = -1; for (let n = 1; n < 40 && p < 0; n++) { const D = (way > 0 ? back : F) - way * CELL * n, r = this.cell(b.x + b.rx * l + b.nx * D, b.z + b.rz * l + b.nz * D); if (r >= 0 && wall[r] !== id && wall[r] !== -id) p = r; } if (p < 0) { h[q] += left; } else { const s = h[p] + left; ore[p] = (ore[p] * h[p] + fo * left) / s; gr[p] = (gr[p] * h[p] + fg * left) / s; h[p] = s; lo[p] = 255; this.heat(p, .3); this.spilt += left * FA; if (reach > 2) this.spA = (this.spA ?? 0) + left * FA; else this.spC = (this.spC ?? 0) + left * FA; } }
+      // Resten renner over toppen av skjæret og lander bak det, spredt over de nærmeste rutene.
+      if (left > 1e-7) {
+        let n2 = 0; for (let n = 1; n < 40 && n2 < 8; n++) { const D = (way > 0 ? back : F) - way * CELL * n, r = this.cell(b.x + b.rx * l + b.nx * D, b.z + b.rz * l + b.nz * D); if (r >= 0 && wall[r] !== id && wall[r] !== -id) { WP[n2] = r; WU[n2++] = g[r] + c[r] + h[r]; } }
+        const was = left; left = this.level(n2, left, 1e9, fo, fg, -b.nx * way * .3, -b.nz * way * .3); this.spilt += (was - left) * FA; if (left > 1e-7) h[q] += left;
+      }
     }
+  }
+  // Legger jord i rutene som står i wp og wu (rute og høyde nå). De laveste fylles først, opp til et felles nivå, og aldri over cap. Gir tilbake det som ikke fikk plass.
+  level(n, left, cap, fo, fg, mx, mz) {
+    if (!n || left <= 0) return left; const { h, ore, gr, lo, qx, qz } = this, WP = this.wp, WU = this.wu; let lowest = 1e9, room = 0; for (let i = 0; i < n; i++) { if (WU[i] < lowest) lowest = WU[i]; room += Math.max(0, Math.min(cap, 1e6) - WU[i]); }
+    let a = lowest, z = Math.min(cap, lowest + left + 1e-6); if (room > left) for (let it = 0; it < 16; it++) { const mid = (a + z) / 2; let v = 0; for (let i = 0; i < n; i++) if (WU[i] < mid) v += mid - WU[i]; if (v > left) z = mid; else a = mid; }
+    const lvl = room > left ? z : cap; let sum = 0; for (let i = 0; i < n; i++) if (WU[i] < lvl) sum += lvl - WU[i]; if (sum <= 0) return left; const k = sum > left ? left / sum : 1;
+    for (let i = 0; i < n; i++) { if (WU[i] >= lvl) continue; const p = WP[i], m = (lvl - WU[i]) * k, t = h[p] + m; ore[p] = (ore[p] * h[p] + fo * m) / t; gr[p] = (gr[p] * h[p] + fg * m) / t; h[p] = t; if (t > .04) lo[p] = 255; left -= m; qx[p] += m * mx; qz[p] += m * mz; this.heat(p, .3); }
+    return Math.max(0, left);
   }
   // Deler vinduet inn i soner. 1: sporet bak skjæret, der maskinen står. Ingen jord raser inn dit. 2: haugen foran skjæret, som dras med framover og holder bedre sammen sidelengs.
   zones(b, way) {
@@ -307,16 +316,16 @@ class FlytField {
   /* Regel 4: beltene presser løs jord ned og ut til sidene. En tung maskin klatrer ikke opp på en jordhaug, den kjører gjennom den. */
   looseAt(x, z) { const A = this.t.loose, u = clamp((x + HALF) / BIG, 0, N - 1.001), v = clamp((z + HALF) / BIG, 0, N - 1.001), a = u | 0, b = v | 0, q = b * N + a, e = u - a, f = v - b; return (A[q] * (1 - e) + A[q + 1] * e) * (1 - f) + (A[q + N] * (1 - e) + A[q + N + 1] * e) * f; }
   press(T, dt) {
-    const { h, c, g, lo, ore, gr, t, hot, wall, belt } = this, ox = this.ox, oz = this.oz, k = 1 - Math.exp(-dt * T.rate), M = []; belt.fill(0);
+    const { h, c, g, lo, ore, gr, t, hot, wall, belt } = this, ox = this.ox, oz = this.oz, k = 1 - Math.exp(-dt * T.rate), kb = 1 - Math.exp(-dt * 5), M = [], WP = this.wp ??= new Int32Array(64), WU = this.wu ??= new Float64Array(64); belt.fill(0);
     for (const B of T.belts) {
       const R = Math.hypot(T.len, T.half) / CELL + 1, ci = (B.x - ox) / CELL, cj = (B.z - oz) / CELL, i0 = Math.max(1, Math.floor(ci - R)), i1 = Math.min(NF - 2, Math.ceil(ci + R)), j0 = Math.max(1, Math.floor(cj - R)), j1 = Math.min(NF - 2, Math.ceil(cj + R));
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const q = j * NF + i, x = ox + (i + .5) * CELL, z = oz + (j + .5) * CELL, dx = x - B.x, dz = z - B.z, d = dx * T.nx + dz * T.nz, l = dx * T.rx + dz * T.rz; if (Math.abs(d) > T.len || Math.abs(l) > (B.half ?? T.half) || (Math.abs(wall[q]) === this.stamp && this.stamp) || (B.belly && belt[q])) continue; if (!B.belly) belt[q] = 1; M.push(q, x, z, l, B.keep ?? T.keep, B.out ?? T.half, B.belly ? 1 : 0); } } this.under = M;
     { for (let w = 0; w < M.length; w += 7) { const q = M[w], x = M[w + 1], z = M[w + 2], l = M[w + 3];
-        const kk = t.index(x, z), slack = M[w + 6] || t.locked(kk) ? 0 : Math.max(0, this.looseAt(x, z) + Math.min(0, c[q])), over = h[q] + slack - M[w + 4]; if (over < .01) continue; const m = over * k, mh = Math.min(h[q], m), mc = m - mh, fo = (mh * ore[q] + mc * t.ore[kk]) / m, fg = (mh * gr[q] + mc * t.gravel[kk]) / m;
-        // Ut på nærmeste side av beltet, litt spredt framover, så det blir en jevn voll og ikke en stabel.
-        const e = (l >= 0 ? 1 : -1) * (M[w + 5] + CELL * (1 + Math.random() * 5)) - l, a = (Math.random() - .3) * .4, p = this.cell(x + T.rx * e + T.nx * a, z + T.rz * e + T.nz * a); if (p < 0 || belt[p] || (Math.abs(wall[p]) === this.stamp && this.stamp)) continue;
-        h[q] -= mh; c[q] -= mc; const s = h[p] + m; ore[p] = (ore[p] * h[p] + fo * m) / s; gr[p] = (gr[p] * h[p] + fg * m) / s; h[p] = s; if (s > .04) lo[p] = 255; if (!lo[q]) lo[q] = 200; this.stir(p); this.stir(q); this.qx[p] += m * T.rx * e * .5; this.qz[p] += m * T.rz * e * .5;
+        const kk = t.index(x, z), slack = M[w + 6] || t.locked(kk) ? 0 : Math.max(0, this.looseAt(x, z) + Math.min(0, c[q])), over = h[q] + slack - M[w + 4]; if (over < .01) continue; const m = over * (M[w + 6] ? kb : k), mh = Math.min(h[q], m), mc = m - mh, fo = (mh * ore[q] + mc * t.ore[kk]) / m, fg = (mh * gr[q] + mc * t.gravel[kk]) / m;
+        // Ut på nærmeste side, spredt over flere ruter og litt framover, så det blir en jevn voll og ikke spisser.
+        const sg = l >= 0 ? 1 : -1, a = (Math.random() - .3) * .4; let n2 = 0; for (let j = 1; j <= 7; j++) { const e = sg * (M[w + 5] + CELL * j) - l, p = this.cell(x + T.rx * e + T.nx * a, z + T.rz * e + T.nz * a); if (p < 0 || belt[p] || (Math.abs(wall[p]) === this.stamp && this.stamp)) continue; WP[n2] = p; WU[n2++] = g[p] + c[p] + h[p]; }
+        if (!n2) continue; const rest = this.level(n2, m, 1e9, fo, fg, T.rx * sg * .5, T.rz * sg * .5), done = m - rest, dh = Math.min(mh, done); h[q] -= dh; c[q] -= done - dh; if (!lo[q]) lo[q] = 200; this.stir(q);
       }
     }
   }
@@ -332,7 +341,7 @@ class FlytField {
       if (cd[i] < 0) { cg[i] -= dt * 4; if (cg[i] <= 0) { this.drop(i); continue; } } else if (cg[i] < 1) cg[i] = Math.min(1, cg[i] + dt * 5);
       const T = this.top(cx[i], cz[i]) + cr[i] * (this.cs[i] * .75 - .1); cy[i] = T;
       // Skjæret er en vegg for klumpene også.
-      const dx = cx[i] - b.x, dz = cz[i] - b.z, l = dx * b.rx + dz * b.rz; if (Math.abs(l) < b.hw + cr[i] * .5) { const d = dx * b.nx + dz * b.nz, e = b.y + l * b.left, y = cy[i] - e; if (y < b.top && y > -cr[i]) { const L = clamp(l, -b.hw, b.hw), F = this.front0(b, L, y + cr[i]) + cr[i] * .9, K = this.deep0(b, L) - THICK - cr[i]; if (d < F && d > K) { const g = (vn + w * l > .01 ? F : vn + w * l < -.01 ? K : F - d < d - K ? F : K) - d; cx[i] += b.nx * g; cz[i] += b.nz * g; cy[i] = this.top(cx[i], cz[i]) + cr[i] * (this.cs[i] * .75 - .1); } } }
+      const dx = cx[i] - b.x, dz = cz[i] - b.z, l = dx * b.rx + dz * b.rz; if (Math.abs(l) < b.hw + cr[i]) { const d = dx * b.nx + dz * b.nz, e = b.y + l * b.left, y = cy[i] - e; if (y < b.top && y > -cr[i]) { const L = clamp(l, -b.hw, b.hw), F = this.front0(b, L, y + cr[i]) + cr[i] * .9, K = this.deep0(b, L) - THICK - cr[i]; if (d < F && d > K && Math.abs(l) > b.hw) { const s = (l > 0 ? b.hw + cr[i] : -b.hw - cr[i]) - l; cx[i] += b.rx * s; cz[i] += b.rz * s; cy[i] = this.top(cx[i], cz[i]) + cr[i] * (this.cs[i] * .75 - .1); } else if (d < F && d > K) { const g = (vn + w * l > .01 ? F : vn + w * l < -.01 ? K : F - d < d - K ? F : K) - d; cx[i] += b.nx * g; cz[i] += b.nz * g; cy[i] = this.top(cx[i], cz[i]) + cr[i] * (this.cs[i] * .75 - .1); } } }
       const p = clamp((cz[i] - oz) / BC | 0, 0, BN - 1) * BN + clamp((cx[i] - ox) / BC | 0, 0, BN - 1); if (cd[i] > 0) bin[p]++;
     }
     // Der jorda rører på seg, holdes det passe mange klumper i flata. De nye kommer opp fra jorda, og de som er for mange, synker ned.
@@ -342,9 +351,10 @@ class FlytField {
   }
   roll(i, X, Z, a) { const s = Math.hypot(X, Z), ax = Z / s, az = -X / s, sn = Math.sin(a / 2), cs = Math.cos(a / 2), q = this.cq, o = i * 4, x = q[o], y = q[o + 1], z = q[o + 2], w = q[o + 3], bx = ax * sn, bz = az * sn; q[o] = cs * x + bx * w - bz * y; q[o + 1] = cs * y + bz * x - bx * z; q[o + 2] = cs * z + bz * w + bx * y; q[o + 3] = cs * w - bx * x - bz * z; }
   step(dt, b) {
-    this.cutNow = this.deep = this.spilt = this.round = this.dS = this.dV = this.lS = this.lV = 0; if (OWNER !== this) { if (!b.cut && !b.back) { this.front = 0; return; } this.own(b); }
+    this.cutNow = this.spilt = this.round = this.dS = this.dV = this.lS = this.lV = 0; if (OWNER !== this) { if (!b.cut && !b.back) { this.front = this.deep = this.loose = 0; return; } this.own(b); }
     if (!b.face) { const F = this.bow ??= new Float32Array(40); for (let r = 0; r < 8; r++) F.fill(-b.R * 4 * (r / 7) * (1 - r / 7), r * 5, r * 5 + 5); b.face = F; }
-    const t0 = performance.now(), P = this.last, far = P && Math.hypot(b.x - P.x, b.z - P.z) > 1.5, still = P && Math.hypot(b.x - P.x, b.z - P.z) + Math.abs(b.y - P.y) + Math.abs(b.nx - P.nx) < 5e-4; this.idle = still ? this.idle + dt : 0; if (this.idle > .4 && !this.live && this.shown) return;
+    const t0 = performance.now(), P = this.last, far = P && Math.hypot(b.x - P.x, b.z - P.z) > 1.5, still = P && Math.hypot(b.x - P.x, b.z - P.z) + Math.abs(b.y - P.y) + Math.abs(b.nx - P.nx) < 5e-4; this.idle = still ? this.idle + dt : 0;
+    if (this.idle > .4 && !this.live && this.shown) return;
     this.recentre({ x: b.x + b.nx * (b.back ? -1.5 : 1), z: b.z + b.nz * (b.back ? -1.5 : 1) }); if (this.tick++ % 4 === 0) this.ground(); this.det.focus = { x: b.x, z: b.z };
     // Beveger skjæret seg mer enn en halv rute, deles det opp. Slik kan det aldri hoppe over en rute, uansett hvor få bilder det er i sekundet.
     const A = !P || far ? b : P, yaw = Math.atan2(A.nz * b.nx - A.nx * b.nz, A.nx * b.nx + A.nz * b.nz), sx = b.x - A.x, sz = b.z - A.z, n = clamp(Math.ceil((Math.hypot(sx, sz) + Math.abs(yaw) * b.hw) / (CELL * .5)), 1, 24), vn = (sx * b.nx + sz * b.nz) / dt, w = -yaw / dt; let pose = b;
@@ -355,11 +365,15 @@ class FlytField {
     // Raset går aldri inn i stål eller opp i taket på buen, så begge reglene gjelder når steget er ferdig: ingenting i skjæret, og ingen spiker.
     if (b.tracks) this.press(b.tracks, dt); { const V = still ? (this.way ?? 1) * 1e-3 : vn, W = still ? 0 : w; this.sweep(pose, V, W); const lim = performance.now() + 5; for (let e = 0; e < 30; e++) { this.slump(8, false, .08); if (this.steep <= .08 || performance.now() > lim) break; } /* en stor vegg som slippes, raser over noen bilder, som et ekte ras */ }
     if (!still && Math.abs(vn) > .02) this.way = Math.sign(vn); this.drift(dt, b, still ? 0 : vn, still ? 0 : w); this.last = { ...b, face: null };
-    // Skjæret går bare inn i nye ruter hvert tredje bilde eller så. Dybden og haughøyden blir derfor stående til skjæret har gått 30 cm uten å treffe noe.
-    // Løftes skjæret mens maskinen står, minker begge like mye som skjæret er løftet.
-    { this.gone = (this.gone ?? 0) + Math.abs(vn) * dt; if (this.dV > 1e-4) { this.deepH = Math.min(3, this.dS / this.dV); this.goneD = this.gone; this.yD = b.y; } else if (this.gone - (this.goneD ?? 0) > .3) this.deepH = 0; if (this.lV > 1e-3) { this.looseH = Math.min(6, this.lS / this.lV); this.goneL = this.gone; this.yL = b.y; } else if (this.gone - (this.goneL ?? 0) > .3) this.looseH = 0;
-      this.deep = Math.max(0, (this.deepH ?? 0) - Math.max(0, b.y - (this.yD ?? b.y))); this.loose = Math.max(0, (this.looseH ?? 0) - Math.max(0, b.y - (this.yL ?? b.y))); }
-    let front = 0; const { h, c, g, lo, B } = this, ox = this.ox, oz = this.oz; for (let q = 0; q < COUNT; q++) { const o = q * 4; B[o] = g[q] + c[q] + h[q]; B[o + 1] = look(lo[q]); B[o + 2] = this.ore[q]; B[o + 3] = this.gr[q]; if (h[q] > .03 && this.hot[q] > 0) { const dx = ox + (q % NF + .5) * CELL - b.x, dz = oz + ((q / NF | 0) + .5) * CELL - b.z; if (Math.abs(dx * b.rx + dz * b.rz) < b.hw + .3) { const d = (dx * b.nx + dz * b.nz) * (this.way ?? 1); if (d > -.4 && d < 5) front += h[q]; } } } this.front = front * FA; this.alive = this.nc;
+    // Det skjæret står mot akkurat nå, målt i hele bredden: hvor dypt det skjærer i fast grunn rett foran eggen, og hvor mye løs jord som ligger i veien de neste fem meterne.
+    // Løs jord er både haugen skjæret skyver, og gamle hauger og tippet masse som ligger i terrenget. Bare det som står høyere enn eggen, teller.
+    // Måles hvert bilde, også når maskinen står. Løftes skjæret, blir begge mindre med en gang.
+    { const t = this.t, wy = this.way ?? 1; let n = 0, sd = 0, vol = 0;
+      for (let l = -b.hw + CELL / 2; l < b.hw; l += CELL) { const from = wy > 0 ? Math.max(0, this.edge0(b, l)) : this.deep0(b, l) - THICK, edge = b.y + l * b.left; let fm = 0;
+        for (let j = 0; j < 40; j++) { const D = from + wy * CELL * (j + .5), X = b.x + b.rx * l + b.nx * D, Z = b.z + b.rz * l + b.nz * D, q = this.cell(X, Z); if (q < 0) break; const k = t.index(X, Z), up = Math.max(0, this.g[q] + this.c[q] - edge), cl = t.loose[k] > .03 ? Math.min(up, t.loose[k]) : 0; if (j > 0 && j < 4) fm = Math.max(fm, up - cl); vol += Math.max(0, this.g[q] + this.c[q] + this.h[q] - edge) - (up - cl); }
+        sd += fm * fm; n++; }
+      this.deep = n ? Math.min(3, Math.sqrt(sd / n)) : 0; this.ahead = vol * FA; }
+    let front = 0; const { h, c, g, lo, B } = this, ox = this.ox, oz = this.oz; for (let q = 0; q < COUNT; q++) { const o = q * 4; B[o] = g[q] + c[q] + h[q]; B[o + 1] = look(lo[q]); B[o + 2] = this.ore[q]; B[o + 3] = this.gr[q]; if (h[q] > .03 && this.hot[q] > 0) { const dx = ox + (q % NF + .5) * CELL - b.x, dz = oz + ((q / NF | 0) + .5) * CELL - b.z; if (Math.abs(dx * b.rx + dz * b.rz) < b.hw + .3) { const d = (dx * b.nx + dz * b.nz) * (this.way ?? 1); if (d > -.4 && d < 5) front += h[q]; } } } this.front = Math.max(front * FA, this.ahead ?? 0); this.alive = this.nc;
     if (this.tick % 5 === 0 || !this.shown) this.claim(); this.show(); this.ms += (performance.now() - t0 - this.ms) * .05;
   }
   show() {
