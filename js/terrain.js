@@ -53,6 +53,8 @@ export class Terrain {
   }
   // Overflata slik den er å stå på: det grove terrenget pluss den fine detaljen som ligger oppå. fine settes av main.js.
   top(x, z) { return this.sample(x, z) + (this.fine ? this.fine(x, z) : 0); }
+  // Et belte bygger bro over klumper og små hull. Det kjenner snittet av bakken under en plate, ikke hver ujevnhet.
+  bridge(x, z, fx, fz, a, b) { let s = 0; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) s += this.top(x + fx * a * i + fz * b * j, z + fz * a * i - fx * b * j); return s / 9; }
   sample(x, z) {
     const gx = clamp((x + HALF) / CELL, 0, N - 1.001), gz = clamp((z + HALF) / CELL, 0, N - 1.001);
     const ix = gx | 0, iz = gz | 0, fx = gx - ix, fz = gz - iz, i = iz * N + ix;
@@ -157,7 +159,7 @@ export class Terrain {
       this.queued[i] = 0;
       if (this.locked(i)) continue;
       const h = this.heightAt(i), firm = this.loose[i] < .01;
-      const tan = firm ? (this.soil[i] < this.rock[i] ? 5 : 1.9) : (.68 + .5 * this.pack[i]) * (this.held?.(i) ? 1.7 : 1);
+      const tan = firm ? (this.soil[i] < this.rock[i] ? 5 : 1.9) : (.68 + .5 * this.pack[i]) * (this.held?.(i) ? 2.3 : 1);
       let best = 0, to = -1;
       for (const n of NEAR) {
         const j = i + n.off, over = (h - this.heightAt(j)) - tan * n.dist;

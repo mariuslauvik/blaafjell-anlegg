@@ -7,7 +7,7 @@ import { N, CELL as BIG, HALF } from './world.js';
 import { soilTexture } from './masse.js';
 import { MASK } from './landscape.js';
 
-const SUB = 6, CELL = BIG / SUB, FA = CELL * CELL, NV = 20, NF = NV * SUB, COUNT = NF * NF, TAN = Math.tan(36 * Math.PI / 180) * CELL, SHARDS = 4200, TILE = 8, NG = N * SUB;
+const SUB = 6, CELL = BIG / SUB, FA = CELL * CELL, NV = 24, NF = NV * SUB, COUNT = NF * NF, TAN = Math.tan(36 * Math.PI / 180) * CELL, SHARDS = 4200, TILE = 8, NG = N * SUB;
 const M = new THREE.Matrix4(), V = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), E = new THREE.Euler(), C = new THREE.Color();
 const hash = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
 // Normalene regnes rett fra høydene til naboene i rutenettet. Det er mye raskere enn å gå gjennom alle trekantene.
@@ -70,7 +70,7 @@ export class Detail {
     const gx = Math.floor((x + HALF + BIG / 2) / CELL), gz = Math.floor((z + HALF + BIG / 2) / CELL), kx = gx / SUB | 0, kz = gz / SUB | 0; if (gx < 0 || gz < 0 || kx >= N || kz >= N) return 0;
     const a = this.active[kz * N + kx]; if (!a) return 0;
     if (a === 1) return this.fine(gx, gz);
-    for (const f of this.fields) { const i = gx - f.kx * SUB, j = gz - f.kz * SUB; if (f.ready && i >= 0 && j >= 0 && i < NF && j < NF) return f.h[j * NF + i] + f.c[j * NF + i]; }
+    for (const f of this.fields) { const i = gx - f.kx * SUB, j = gz - f.kz * SUB; const W = f.nf ?? NF; if (f.ready && i >= 0 && j >= 0 && i < W && j < W) return f.h[j * W + i] + f.c[j * W + i]; }
     return 0;
   }
   // Det hjul, belter og føtter står på. Snittet over en håndflate, så en kant på 12 cm ikke gir et slag.

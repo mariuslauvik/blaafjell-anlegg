@@ -45,16 +45,18 @@ const vp = new THREE.Vector3(), f = new THREE.Vector3(), s = new THREE.Vector3()
 export function stepVehicle(v, h, t) {
   const B = v.body;
   B.vel.y -= GRAV * h;
-  B.dir(UP, up);
+  B.dir(UP, up); if (v.wheels[0]?.pad) { B.dir(f.set(0, 0, 1), f); const l = Math.hypot(f.x, f.z) || 1; f.x /= l; f.z /= l; }
   for (const w of v.wheels) {
     w.N = 0; w.slipping = false;
     if (up.y < .3) { w.len = w.rest; continue; }            // ligger for skjevt til at hjulene bærer
     B.toWorld(w.at, A);
     // Avstand langs fjæra ned til bakkeplanet under hjulet.
     let len = w.len; const un = Math.max(.3, up.dot(w.n));
+    // Et belte er stivt og tungt. Det løftes og senkes rolig etter bakken under seg, og aldri i rykk. slow er hvor tregt, i sekunder.
+    if (w.pad) { const d = len + w.r, raw = t.bridge(A.x - up.x * d, A.z - up.z * d, f.x, f.z, w.pad[0], w.pad[1]); if (w.gy == null || Math.abs(raw - w.gy) > 2.5) w.gy = raw; const e = (raw - w.gy) * (1 - Math.exp(-h / w.slow)); w.gv = (w.gv ?? 0) + (e / h - (w.gv ?? 0)) * (1 - Math.exp(-h / .08)); w.gy += w.gv * h; }
     for (let k = 0; k < 2; k++) {
       const d = len + w.r, x = A.x - up.x * d, z = A.z - up.z * d;
-      len = ((A.x - x) * w.n.x + (A.y - t.top(x, z)) * w.n.y + (A.z - z) * w.n.z) / un - w.r;
+      len = ((A.x - x) * w.n.x + (A.y - (w.pad ? w.gy : t.top(x, z))) * w.n.y + (A.z - z) * w.n.z) / un - w.r;
     }
     if (len >= w.rest) { w.len = w.rest; w.n.set(0, 1, 0); continue; }   // hjulet henger i lufta
     const raw = len; len = w.len = Math.max(len, w.min);
@@ -100,7 +102,7 @@ export function stepVehicle(v, h, t) {
   // Skroget tar nedi når hjulene ikke rekker bakken.
   let hit = false;
   for (const hp of v.hull) {
-    B.toWorld(hp, P); const pen = t.top(P.x, P.z) - P.y;
+    B.toWorld(hp, P); const pen = t.top(P.x, P.z) - P.y - (v.wheels[0]?.pad ? .45 : 0);      // buken på en beltemaskin skyver løs jord unna, den løftes ikke av den
     if (pen <= 0) continue;
     hit = true; t.normal(P.x, P.z, nn); B.velAt(P, vp);
     const vn = vp.dot(nn), N = clamp(v.hullK * pen - v.hullC * vn, 0, B.mass * GRAV * 1.5);

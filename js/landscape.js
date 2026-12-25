@@ -90,7 +90,9 @@ function groundMaterial(tex) {
 }
 
 // Jorda som er skåret eller skjøvet. Samme farge og korn i flata og i klumpene som ligger på den, så de går i ett.
-export const SOIL = { uSoil: { value: new THREE.Vector3(1.75, 1.6, 1.5) } };
+// SINK: der jorda er løs, tegnes flata så mye lavere enn volumet tilsier. Da stikker klumpene opp av den, i stedet for å drukne i en glatt flate.
+export const SINK = .08;
+export const SOIL = { uSoil: { value: new THREE.Vector3(1.75, 1.72, 1.66) } };
 export const SOIL_GLSL = `
 uniform vec3 uSoil;
 float h31(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
@@ -109,29 +111,30 @@ export function fineMaterial(win) {
     if (win) {
       rep('vertexShader', 'attribute vec4 splat;attribute vec2 deep;', WIN_GLSL + 'varying vec4 vFin;');
       rep('vertexShader', '#include <beginnormal_vertex>', WIN_NORMAL);
-      rep('vertexShader', '#include <begin_vertex>\nvSplat=splat;vDeep=deep;vP=position;vN=normal;', 'vec3 transformed=vec3(wp.x,hAt(wp)-skirt,wp.y);vSplat=texture2D(tC,(wp-uB)/15.);vDeep=vec2(0.);vP=transformed;vN=objectNormal;{vec4 b=texture2D(tB,(wp-uB)/15.);float l=live(wp),k=smoothstep(.002,.02,l);vFin=vec4(max(b.g,k*(1.+smoothstep(.004,.1,l))),mix(b.ba,uLive,k),0.);}');
+      rep('vertexShader', '#include <begin_vertex>\nvSplat=splat;vDeep=deep;vP=position;vN=normal;', 'vec3 transformed=vec3(wp.x,hAt(wp)-skirt,wp.y);vSplat=texture2D(tC,(wp-uB)/18.);vDeep=vec2(0.);vP=transformed;vN=objectNormal;{vec4 b=texture2D(tB,(wp-uB)/18.);float l=live(wp),k=smoothstep(.04,.085,l);vFin=vec4(max(b.g,k*(1.+smoothstep(.004,.1,l))),mix(b.ba,uLive,k),0.);}');
       rep('fragmentShader', 'if(min(min(texture2D(tMask,(p+vec2(.13,.13)+uMask.x)*uMask.y).r,texture2D(tMask,(p+vec2(-.13,.13)+uMask.x)*uMask.y).r),min(texture2D(tMask,(p+vec2(.13,-.13)+uMask.x)*uMask.y).r,texture2D(tMask,(p-.13+uMask.x)*uMask.y).r))>.5)discard;', 'if(texture2D(tMask,(p+uMask.x)*uMask.y).r<.2)discard;');
     } else {
       rep('vertexShader', 'attribute vec2 deep;', 'attribute vec2 deep;attribute vec4 fin;varying vec4 vFin;'); rep('vertexShader', 'vSplat=splat;', 'vSplat=splat;vFin=fin;');
       rep('fragmentShader', 'if(min(min(texture2D(tMask,(p+vec2(.13,.13)+uMask.x)*uMask.y).r,texture2D(tMask,(p+vec2(-.13,.13)+uMask.x)*uMask.y).r),min(texture2D(tMask,(p+vec2(.13,-.13)+uMask.x)*uMask.y).r,texture2D(tMask,(p-.13+uMask.x)*uMask.y).r))>.5)discard;', '');
     }
     rep('fragmentShader', 'uniform sampler2D tLum', 'varying vec4 vFin;\nuniform sampler2D tLum'); rep('fragmentShader', MASK_GLSL, MASK_GLSL + SOIL_GLSL);
+    rep('fragmentShader', 'grass=mix(grass,stone,steep*smoothstep(.35,.6,lr+mid*.3));', '');      // en bratt kant i utgravd jord er jord, ikke fjell
     rep('fragmentShader', 'diffuseColor.rgb=col;', `float fT=clamp(vFin.x,0.,1.),fL=clamp(vFin.x-1.,0.,1.),bare=smoothstep(.25,.6,fT+(vn(p*6.)*.6+vn(p*17.)*.4-.5)*.7*(1.-fT*.5));
         if(bare>0.)col=mix(col,mix(soilC(vP,.8,vFin.y,vFin.z),soilC(vP,.25*(1.-fL),vFin.y,vFin.z),smoothstep(0.,.5,fL)),bare);
         diffuseColor.rgb=col;`);
     rep('fragmentShader', 'normal=normalize(normal+(viewMatrix*vec4(bump.x,0.,bump.y,0.)).xyz);}', `normal=normalize(normal+(viewMatrix*vec4(bump.x,0.,bump.y,0.)).xyz*(1.-bare));
         float far=smoothstep(45.,18.,length(vViewPosition));if(bare>0.&&far>0.){vec2 e=vec2(.012,0.);float c0=grit(vP);vec3 g=vec3(grit(vP+e.xyy)-c0,grit(vP+e.yxy)-c0,grit(vP+e.yyx)-c0);
-        normal=normalize(normal-(viewMatrix*vec4(g,0.)).xyz/.012*mix(.010,.022,fL)*2.2*bare*far);diffuseColor.rgb*=mix(1.,.62+.5*smoothstep(.35,1.05,c0),bare*far);}}`);
+        normal=normalize(normal-(viewMatrix*vec4(g,0.)).xyz/.012*mix(.008,.009,fL)*2.2*bare*far);diffuseColor.rgb*=mix(1.,.80+.27*smoothstep(.35,1.05,c0),bare*far)*mix(1.,.82,fL*bare);}}`);
   };
   FINE.all.push(m); return m;
 }
-const WIN_GLSL = 'uniform sampler2D tB,tS,tC;uniform vec2 uB,uLive;float live(vec2 w){return texture2D(tS,(w-uB)/15.).r;}float hAt(vec2 w){return texture2D(tB,(w-uB)/15.).r+live(w)+.015;}';
-const WIN_NORMAL = 'vec2 pc=clamp(position.xz,0.,15.),wp=pc+uB;float skirt=distance(pc,position.xz)>.001?.35:0.;float nE=.0625;vec3 objectNormal=normalize(vec3(hAt(wp-vec2(nE,0.))-hAt(wp+vec2(nE,0.)),2.*nE,hAt(wp-vec2(0.,nE))-hAt(wp+vec2(0.,nE))));';
+const WIN_GLSL = 'uniform sampler2D tB,tS,tC;uniform vec2 uB,uLive;float live(vec2 w){return texture2D(tS,(w-uB)/18.).r;}float hAt(vec2 w){vec4 b=texture2D(tB,(w-uB)/18.);float l=live(w);return b.r+l+.015-'+SINK.toFixed(3)+'*max(clamp(b.g-1.,0.,1.),smoothstep(.02,.12,l));}';
+const WIN_NORMAL = 'vec2 pc=clamp(position.xz,0.,18.),wp=pc+uB;float skirt=distance(pc,position.xz)>.001?1.2:0.;float nE=.0625;vec3 objectNormal=normalize(vec3(hAt(wp-vec2(nE,0.))-hAt(wp+vec2(nE,0.)),2.*nE,hAt(wp-vec2(0.,nE))-hAt(wp+vec2(0.,nE))));';
 export function winDepth(win) {
   const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   d.onBeforeCompile = s => {
     Object.assign(s.uniforms, MASK, win);
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;' + WIN_GLSL).replace('#include <begin_vertex>', 'vec2 wq=clamp(position.xz,0.,15.)+uB;vec3 transformed=vec3(wq.x,hAt(wq),wq.y);vP=transformed;');
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;' + WIN_GLSL).replace('#include <begin_vertex>', 'vec2 wq=clamp(position.xz,0.,18.)+uB;vec3 transformed=vec3(wq.x,hAt(wq),wq.y);vP=transformed;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;' + MASK_GLSL).replace('void main() {', 'void main() {\nif(texture2D(tMask,(vP.xz+uMask.x)*uMask.y).r<.2)discard;');
   };
   return d;
