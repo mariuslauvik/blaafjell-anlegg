@@ -808,6 +808,11 @@ if (saved) { restore(saved); drawFleet(); drawKeys(); }
 // Testhjelp, bare på egen maskin: ?penger=20000000 i adressen gir kronene én gang, og ?niva=30 løfter firmaet til det nivået.
 // Parametrene fjernes fra adressen med en gang, så en ny innlasting ikke gir mer. Det gir ikke firmapoeng og teller ikke som omsetning.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+  // Spillet på egen maskin er testspillet: det har alltid minst 50 millioner og høyeste firmanivå, så alt utstyr kan kjøpes og prøves.
+  // Knappen Nytt kart i pausemenyen setter bakken tilbake til start. Penger, nivå og maskiner beholdes.
+  if (progress.money < 5e7 || progress.rank < 30) { progress.money = Math.max(progress.money, 5e7); if (progress.rank < 30) { progress.rank = 30; progress.xp = Math.max(progress.xp, XP[30]); } dirtySave = true; }
+  if (new URLSearchParams(location.search).has('nyttkart')) { const u = new URLSearchParams(location.search); u.delete('nyttkart'); history.replaceState(null, '', location.pathname + (u.size ? '?' + u : '')); dirtySave = true; await store(); }      // ellers gir hver ny innlasting et nytt kart
+  const nm = $('#newmap'); nm.hidden = false; nm.onclick = async () => { dirtySave = true; await store(); location.href = location.pathname + '?nyttkart'; };
   const q = new URLSearchParams(location.search), cash = Math.floor(+q.get('penger')), lvl = Math.min(30, Math.floor(+q.get('niva')));
   if (cash > 0 || lvl > 0) {
     if (cash > 0) progress.money += cash;
