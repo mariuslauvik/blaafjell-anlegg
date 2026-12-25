@@ -230,7 +230,7 @@ class FlytField {
     this.pose = b; const { h, c, g, lo, wall, wallY, ore, gr, t, qx, qz } = this, id = ++this.stamp, ox = this.ox, oz = this.oz, R = Math.hypot(b.hw + WING + .2, 1.4) / CELL, ci = (b.x - ox) / CELL, cj = (b.z - oz) / CELL, i0 = Math.max(1, Math.floor(ci - R)), i1 = Math.min(NF - 2, Math.ceil(ci + R)), j0 = Math.max(1, Math.floor(cj - R)), j1 = Math.min(NF - 2, Math.ceil(cj + R)), L = this.list ??= []; L.length = 0; let fmax = -9, fmin = 9; for (let k = 0; k < 40; k++) { const v = b.face[k]; if (v > fmax) fmax = v; if (v < fmin) fmin = v; } fmax += .2; fmin -= THICK + .01;
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const dx = ox + (i + .5) * CELL - b.x, dz = oz + (j + .5) * CELL - b.z, l = dx * b.rx + dz * b.rz; const wing = Math.abs(l) > b.hw; if (Math.abs(l) > b.hw + WING) continue; const q = j * NF + i, d = dx * b.nx + dz * b.nz; if (d > fmax || d < fmin) continue; const edge = wing ? Math.max(b.y + l * b.left, g[q] + c[q]) : b.y + l * b.left, P = this.deep0(b, l); if (d < P - THICK) continue; let y = g[q] + c[q] + h[q] - edge, F = P;
-      if (wing) { if (vn + w * l < 0 || d >= F + .15) continue; wall[q] = id; wallY[q] = edge + b.top; this.edgeY[q] = edge; if (h[q] > .01) L.push(q, Math.sign(l) * (b.hw - .3 - Math.random() * .6), edge, F); continue; }      // vingen fanger bare løs jord utenfor enden og drar den innover. Den skjærer ikke i bakken
+      if (wing) { if (vn + w * l < .12 || d >= F + .15) continue; wall[q] = id; wallY[q] = edge + b.top; this.edgeY[q] = edge; if (h[q] > .01) L.push(q, Math.sign(l) * (b.hw - .3 - Math.random() * .6), edge, F); continue; }      // vingen fanger bare løs jord utenfor enden og drar den innover, og bare mens skjæret går framover. Den skjærer ikke i bakken
       if (d >= F) {      // foran stålet, men bak eggen: grunnen er skåret løs og ligger i buen
         const E = this.edge0(b, l), m = g[q] + c[q] - edge; if (d < E && m > .002 && !full) { const k = t.index(ox + (i + .5) * CELL, oz + (j + .5) * CELL); if (!t.locked(k)) { const soft = t.loose[k] > .03, s = h[q] + m; ore[q] = (ore[q] * h[q] + (soft ? t.ore[k] : t.oreHere(k)) * m) / s; gr[q] = (gr[q] * h[q] + (soft ? t.gravel[k] : 0) * m) / s; c[q] -= m; h[q] = s; lo[q] = 255; this.heat(q, .25); this.cutNow += m * FA; const lp = soft ? Math.min(m, t.loose[k] + Math.max(0, c[q] + m)) : 0, fm = m - lp; this.dS += fm * fm; this.dV += fm; this.lS += lp * lp; this.lV += lp; } }
         const rf = this.roof0(b, l, d); if (rf > b.top) continue; wall[q] = -id; wallY[q] = edge + b.top; this.ceil[q] = edge + rf; if (y > rf + .005) L.push(q, l, edge + rf, this.front0(b, l, y)); continue;      // inni buen: bare det som når opp i stålet over, må fram
@@ -293,7 +293,9 @@ class FlytField {
         if (to < 0) continue; any++; if (best > this.steep) this.steep = best; const M = Math.min(h[q] * .99, best * .5), fo = ore[q], fg = gr[q]; let gone = 0;
         for (let v = 0; v < 8; v++) {
           if (OV[v] <= lite) continue; let p = q + NO[v], m = M * OV[v] / sum;
-          if (shut(p)) { p = past(q, p); if (p < 0) continue; this.spilt += m * FA; this.spB = (this.spB ?? 0) + m * FA; }      // over toppen av skjæret
+          if (shut(p)) {      // over toppen av skjæret
+            // Jord renner bare over når det er lavere på den andre siden. Uten dette går den fram og tilbake over skjæret i det uendelige når det står like høyt på begge sider.
+            const r = past(q, p); if (r < 0) continue; const dh = tp[q] - tp[r] - TC[v]; if (dh <= .02) continue; m = Math.min(m, dh * .5); p = r; this.spilt += m * FA; }
           else if (wall[p] === -id) m = Math.min(m, ceil[p] - tp[p]);
           else if (wall[p] === id) m = Math.min(m, edgeY[p] - tp[p]);
           if (m <= 0) continue;
@@ -310,13 +312,14 @@ class FlytField {
   }
   /* Regel 4: beltene presser løs jord ned og ut til sidene. En tung maskin klatrer ikke opp på en jordhaug, den kjører gjennom den. */
   looseAt(x, z) { const A = this.t.loose, u = clamp((x + HALF) / BIG, 0, N - 1.001), v = clamp((z + HALF) / BIG, 0, N - 1.001), a = u | 0, b = v | 0, q = b * N + a, e = u - a, f = v - b; return (A[q] * (1 - e) + A[q + 1] * e) * (1 - f) + (A[q + N] * (1 - e) + A[q + N + 1] * e) * f; }
-  press(T, dt) {
+  // move: maskinen kjører. Står den, ligger beltene bare der som vegger. De skyver ikke jord, ellers pumper de den rundt skjæret i det uendelige.
+  press(T, dt, move = true) {
     const { h, c, g, lo, ore, gr, t, hot, wall, belt } = this, ox = this.ox, oz = this.oz, k = 1 - Math.exp(-dt * T.rate), kb = 1 - Math.exp(-dt * 5), M = [], WP = this.wp ??= new Int32Array(64), WU = this.wu ??= new Float64Array(64); belt.fill(0);
     for (const B of T.belts) {
       const R = Math.hypot(T.len, T.half) / CELL + 1, ci = (B.x - ox) / CELL, cj = (B.z - oz) / CELL, i0 = Math.max(1, Math.floor(ci - R)), i1 = Math.min(NF - 2, Math.ceil(ci + R)), j0 = Math.max(1, Math.floor(cj - R)), j1 = Math.min(NF - 2, Math.ceil(cj + R));
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const q = j * NF + i, x = ox + (i + .5) * CELL, z = oz + (j + .5) * CELL, dx = x - B.x, dz = z - B.z, d = dx * T.nx + dz * T.nz, l = dx * T.rx + dz * T.rz; if (Math.abs(d) > T.len || Math.abs(l) > (B.half ?? T.half) || (Math.abs(wall[q]) === this.stamp && this.stamp) || (B.belly && belt[q])) continue; if (!B.belly) belt[q] = 1; M.push(q, x, z, l, B.keep ?? T.keep, B.out ?? T.half, B.belly ? 1 : 0); } } this.under = M;
-    { for (let w = 0; w < M.length; w += 7) { const q = M[w], x = M[w + 1], z = M[w + 2], l = M[w + 3];
+    if (move) { for (let w = 0; w < M.length; w += 7) { const q = M[w], x = M[w + 1], z = M[w + 2], l = M[w + 3];
         const kk = t.index(x, z), slack = M[w + 6] || t.locked(kk) ? 0 : Math.max(0, this.looseAt(x, z) + Math.min(0, c[q])), over = h[q] + slack - M[w + 4]; if (over < .01) continue; const m = over * (M[w + 6] ? kb : k), mh = Math.min(h[q], m), mc = m - mh, fo = (mh * ore[q] + mc * t.ore[kk]) / m, fg = (mh * gr[q] + mc * t.gravel[kk]) / m;
         // Ut på nærmeste side, spredt over flere ruter og litt framover, så det blir en jevn voll og ikke spisser.
         const sg = l >= 0 ? 1 : -1, a = (Math.random() - .3) * .4; let n2 = 0; for (let j = 1; j <= 7; j++) { const e = sg * (M[w + 5] + CELL * j) - l, p = this.cell(x + T.rx * e + T.nx * a, z + T.rz * e + T.nz * a); if (p < 0 || belt[p] || (Math.abs(wall[p]) === this.stamp && this.stamp)) continue; WP[n2] = p; WU[n2++] = g[p] + c[p] + h[p]; }
@@ -353,13 +356,15 @@ class FlytField {
     this.recentre({ x: b.x + b.nx * (b.back ? -1.5 : 1), z: b.z + b.nz * (b.back ? -1.5 : 1) }); if (this.tick++ % 4 === 0) this.ground(); this.det.focus = { x: b.x, z: b.z };
     // Beveger skjæret seg mer enn en halv rute, deles det opp. Slik kan det aldri hoppe over en rute, uansett hvor få bilder det er i sekundet.
     const A = !P || far ? b : P, yaw = Math.atan2(A.nz * b.nx - A.nx * b.nz, A.nx * b.nx + A.nz * b.nz), sx = b.x - A.x, sz = b.z - A.z, n = clamp(Math.ceil((Math.hypot(sx, sz) + Math.abs(yaw) * b.hw) / (CELL * .5)), 1, 24), vn = (sx * b.nx + sz * b.nz) / dt, w = -yaw / dt; let pose = b;
-    this.zones(b, still ? this.way ?? 1 : vn < -.02 ? -1 : 1); if (b.tracks) this.press(b.tracks, dt); else this.belt.fill(0);
-    for (let s = 1; s <= n; s++) { const f = s / n; let nx = A.nx + (b.nx - A.nx) * f, nz = A.nz + (b.nz - A.nz) * f; const L = Math.hypot(nx, nz); nx /= L; nz /= L; pose = { ...b, x: A.x + sx * f, z: A.z + sz * f, y: A.y + (b.y - A.y) * f, left: A.left + (b.left - A.left) * f, nx, nz, rx: nz, rz: -nx }; this.sweep(pose, still ? (this.way ?? 1) * 1e-3 : vn, still ? 0 : w); if (s < n) this.slump(4, false); else if (this.tick % 5 === 0) this.slump(1, true); }
+    // hold: maskinen står så godt som stille. Da skyver skjæret den veien det sist gikk, og ingen jord bytter side.
+    const turn = Math.abs(w) * b.hw, hold = still || (Math.abs(vn) < .15 && turn < .15); if (!hold && Math.abs(vn) >= .15) this.way = Math.sign(vn); const SV = hold ? (this.way ?? 1) * Math.max(Math.abs(vn), 1e-3) : Math.abs(vn) < .15 ? (this.way ?? 1) * Math.max(Math.abs(vn), 1e-3) : vn, SW = hold ? 0 : w;
+    this.zones(b, this.way ?? 1); if (b.tracks) this.press(b.tracks, dt, Math.abs(b.v ?? 1) > .1); else this.belt.fill(0);
+    for (let s = 1; s <= n; s++) { const f = s / n; let nx = A.nx + (b.nx - A.nx) * f, nz = A.nz + (b.nz - A.nz) * f; const L = Math.hypot(nx, nz); nx /= L; nz /= L; pose = { ...b, x: A.x + sx * f, z: A.z + sz * f, y: A.y + (b.y - A.y) * f, left: A.left + (b.left - A.left) * f, nx, nz, rx: nz, rz: -nx }; this.sweep(pose, SV, SW); if (s < n) this.slump(4, false); else if (this.tick % 5 === 0) this.slump(1, true); }
     // Siste kontroll: ingenting står igjen i stålet når steget er ferdig. Jord kan ha rast inn under en skjærtopp som lener seg framover.
     // Rekkefølgen er viktig. Først flyttes alt stål og belter tar plassen til. Raset kommer alltid sist, og det stopper ikke før ingen topp er brattere enn jord kan stå.
     // Raset går aldri inn i stål eller opp i taket på buen, så begge reglene gjelder når steget er ferdig: ingenting i skjæret, og ingen spiker.
-    if (b.tracks) this.press(b.tracks, dt); { const V = still ? (this.way ?? 1) * 1e-3 : vn, W = still ? 0 : w; this.sweep(pose, V, W); const lim = performance.now() + 5; for (let e = 0; e < 30; e++) { this.slump(8, false, .08); if (this.steep <= .08 || performance.now() > lim) break; } /* en stor vegg som slippes, raser over noen bilder, som et ekte ras */ }
-    if (!still && Math.abs(vn) > .02) this.way = Math.sign(vn); this.drift(dt, b, still ? 0 : vn, still ? 0 : w); this.last = { ...b, face: null };
+    if (b.tracks) this.press(b.tracks, dt, Math.abs(b.v ?? 1) > .1); { this.sweep(pose, SV, SW); const lim = performance.now() + 5; for (let e = 0; e < 30; e++) { this.slump(8, false, .08); if (this.steep <= .08 || performance.now() > lim) break; } /* en stor vegg som slippes, raser over noen bilder, som et ekte ras */ }
+    this.drift(dt, b, hold ? 0 : SV, SW); this.last = { ...b, face: null };
     // Det skjæret står mot akkurat nå, målt i hele bredden: hvor dypt det skjærer i fast grunn rett foran eggen, og hvor mye løs jord som ligger i veien de neste fem meterne.
     // Løs jord er både haugen skjæret skyver, og gamle hauger og tippet masse som ligger i terrenget. Bare det som står høyere enn eggen, teller.
     // Måles hvert bilde, også når maskinen står. Løftes skjæret, blir begge mindre med en gang.
